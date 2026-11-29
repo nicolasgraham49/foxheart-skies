@@ -22,6 +22,13 @@ class Leg {
 }
 const DEP = { cat1: [null, 92], belt1: [null, 200], belt2: [null, 184], cont: [null, 172], train: [null, 160], lav: [null, 58], water: [null, 74], van: [null, 46], fuel: [3, 146], cat2: [10, 114] };
 const ARR = { belt1: 3, train: 6, belt2: 9, cont: 12, van: 14, cat1: 18, cat2: 26, lav: 30, water: 36, fuel: 44 };
+// [Real turnaround] the cleaning lifecycle: a cabin is clean after this many seconds of the van
+// actually WORKING at the stand. On an automatic departure the van is docked from t=0, so
+// clean-done lands at t=45 — the cleaner walk (t≈28–44) has just finished, a breath before the
+// van leaves at t=46. Called by hand, the same 45 s of work applies from the moment the van
+// docks; the van then packs up and leaves on its own 10 s later (a conducted Stand 7 turn is
+// dismissed by the conductor first, at the same 45 s mark, so the two never fight).
+const CLEAN_WORK_S = 45, CLEAN_DEPART_S = 55;
 const DEPLOY = { cat: 9, belt: 4, cont: 5, fuel: 6, lav: 2, water: 2, van: 0, train: 0 };
 const CART_OFF = [3.95, 8.15, 12.55, 16.95]; // arc distance behind the tug centre: cart, cart, ULD dolly, ULD dolly
 
@@ -34,11 +41,18 @@ export class Turnaround {
     for (const id in V) { V[id].id = id; this.svc.add(V[id].obj); if (V[id].cars) V[id].cars.forEach(c => this.svc.add(c.obj)); }
     this.V = V; this.bags = bagsMesh(64); this.svc.add(this.bags); [this.uldA, this.uldB] = uldMeshes(3); this.svc.add(this.uldA, this.uldB);
     this.hoses = new THREE.Group(); this.svc.add(this.hoses); this._o = { x: 0, z: 0, yaw: 0 }; this.mode = null;
+    // [Real turnaround] cleaning state: seconds of van work banked, the latched clean-done
+    // flag, and (arrival) whether the cleaners are held back for deplaning + when released.
+    this.auto = true; this.cleanWork = 0; this.cleanDoneFlag = false; this.cleanHeld = false; this.holdT = 0; this.cleanRelT = null; this.holdNextArr = false;
     this._m = new THREE.Matrix4(); this._m2 = new THREE.Matrix4(); this._v = new THREE.Vector3();
   }
   // ac: aircraft (world), groundH: apron height, mode 'dep' | 'arr'
   start(ac, groundH, yaw, mode, auto = true) {
-    this.mode = mode; this.t = 0; this.prepT = null; this.svc.visible = true;
+    this.mode = mode; this.t = 0; this.prepT = null; this.svc.visible = true; this.auto = auto;
+    // [Real turnaround] a fresh turn restarts the cleaning lifecycle; a hold placed at
+    // parkAtGate (before this arrival turn began) is carried in via holdNextArr.
+    this.cleanWork = 0; this.cleanDoneFlag = false; this.cleanHeld = false; this.cleanRelT = null;
+    if (mode === 'arr' && this.holdNextArr) { this.cleanHeld = true; this.holdT = 0; this.holdNextArr = false; }
     this.svc.position.set(ac.position.x, groundH, ac.position.z); this.svc.rotation.set(0, yaw, 0); this.svc.updateMatrixWorld(true);
     const h = this.hAC = ac.position.y - groundH; this.hDoor = h - 0.55; this.hCargo = h - 1.55;
     const V = this.V;
@@ -87,7 +101,15 @@ export class Turnaround {
     Object.assign(v, { at: this.t + delay, out: null, gone: false, fast: 1, docked: false }); }
   dismiss(v) { const st = this.vstate(v); v.recall = false; if (st === 'working') v.out = Math.max(this.t, v.out == null ? this.t : Math.min(v.out, this.t));
     else if (st === 'coming') { if (v.at > this.t) { v.at = Infinity; v.gone = false; } else v.out = v.at + v.legIn.T - v.dep; } }
-  clear() { this.svc.visible = false; this.mode = null; for (let i = 3; i < this.crew.n; i++) this.crew.p[i].vis = false; }
+  clear() { this.svc.visible = false; this.mode = null; this.cleanHeld = false; this.cleanRelT = null; for (let i = 3; i < this.crew.n; i++) this.crew.p[i].vis = false; }
+  // [Real turnaround] the cleaning lifecycle, readable by any other system (the boarding
+  // gate in main.js polls cleanDone(); cleanState() answers like vstate() does).
+  cleanDone() { return this.cleanDoneFlag; }
+  cleanState() { if (this.cleanDoneFlag) return 'done'; if (!this.mode) return 'away'; return this.vstate(this.V.van); }
+  // Arrival: hold the cleaners back until deplaning is complete. main.js calls this at
+  // parkAtGate — possibly before this turnaround has started, hence holdNextArr.
+  holdCleaners() { if (this.mode === 'arr') { if (this.cleanRelT == null && !this.cleanHeld) { this.cleanHeld = true; this.holdT = this.t; } } else this.holdNextArr = true; }
+  releaseCleaners() { this.holdNextArr = false; if (this.mode === 'arr' && this.cleanRelT == null) { this.cleanRelT = this.t; this.cleanHeld = false; } }
   // phase of a vehicle at time t: { vis, x, z, yaw, k (deploy 0..1), work (s since docked, -1 if not working), s (train arc) }
   phase(v, t, o) {
     o.vis = false; o.k = 0; o.work = -1; o.s = null; if (v.gone) return o;
@@ -106,6 +128,24 @@ export class Turnaround {
   update(dt) {
     if (!this.mode) return; this.t += dt; const t = this.t, o = this._o, C = this.crew, dep = this.mode === 'dep';
     if (this.prepT != null && t - this.prepT > 6.6) for (const id in this.V) this.V[id].gone = true;
+    // [Real turnaround] the cleaning lifecycle ticks here, ahead of the vehicle phases so a
+    // van told to leave this frame leaves this frame. Departure: bank the seconds the van is
+    // actually WORKING; at CLEAN_WORK_S the cabin is clean (latched); called by hand, the van
+    // packs up and leaves on its own at CLEAN_DEPART_S. Dismissing the van early simply stops
+    // the clock — call it back and the work resumes where it left off. Arrival: the cleaners
+    // wait for the deplaning release (releaseCleaners); unheld, they release at the van's
+    // dock exactly as before; a hold nobody releases inside 300 s lets go on its own, so a
+    // captain who never steps out can never deadlock the ramp.
+    if (dep) {
+      if (this.vstate(this.V.van) === 'working') this.cleanWork += dt;
+      if (!this.cleanDoneFlag && this.cleanWork >= CLEAN_WORK_S) this.cleanDoneFlag = true;
+      if (!this.auto && this.V.van.out == null && this.cleanWork >= CLEAN_DEPART_S) this.V.van.out = t;
+    } else {
+      const vd0 = (this.V.van.at == null ? -1e9 : this.V.van.at) + this.V.van.legIn.T;
+      if (this.cleanRelT == null && !this.cleanHeld) this.cleanRelT = vd0;
+      if (this.cleanHeld && t > this.holdT + 300) this.releaseCleaners();
+      if (this.cleanRelT != null && !this.cleanDoneFlag && t > this.cleanRelT + 18) this.cleanDoneFlag = true;
+    }
     const ph = {};
     for (const id in this.V) {
       const v = this.V[id]; if (v.gone && v.recall) { v.recall = false; this.call(v, 1.5); } this.phase(v, t, o); ph[id] = { vis: o.vis, k: o.k, work: o.work };
@@ -158,7 +198,7 @@ export class Turnaround {
     // cleaners: walk between the van and the bridge stairs (they work inside the cabin)
     const van = this.V.van, vd = (van.at == null ? -1e9 : van.at) + van.legIn.T;
     const G = this.GT.gse;
-    for (const j of [0, 1]) { const p = C.p[12 + j]; let f = -1; if (dep) f = t > 28 + j * 1.5 && t < 44 ? 1 - (t - 28 - j * 1.5) / 14 : -1; else f = ph.van.vis && t > vd + 2 + j * 1.5 && t < vd + 16 + j * 1.5 ? (t - vd - 2 - j * 1.5) / 14 : -1;
+    for (const j of [0, 1]) { const p = C.p[12 + j]; let f = -1; if (dep) f = t > 28 + j * 1.5 && t < 44 ? 1 - (t - 28 - j * 1.5) / 14 : -1; else f = this.cleanRelT != null && ph.van.vis && t > this.cleanRelT + 2 + j * 1.5 && t < this.cleanRelT + 16 + j * 1.5 ? (t - this.cleanRelT - 2 - j * 1.5) / 14 : -1; // [Real turnaround] arrival cleaners walk in from the deplaning release, not from the dock — held back, they simply are not out here yet
       p.vis = f >= 0 && this.svc.visible; if (!p.vis) continue; const a = [12.5, G.vanz + 1.4 + j * 0.8], b = [-3 + j * 0.8, G.doorR1z - 11.5]; const x = a[0] + (b[0] - a[0]) * f, z = a[1] + (b[1] - a[1]) * f; p.pos.set(x, 0, z); this.svc.localToWorld(p.pos);
       p.yaw = this.svc.rotation.y + Math.atan2((b[0] - a[0]) * (dep ? -1 : 1), (b[1] - a[1]) * (dep ? -1 : 1)); p.mode = 'walk'; }
     { const p = C.p[14]; p.vis = this.svc.visible && this.prepT == null; p.pos.set(3.2, 0, this.GT.dim.noseZ - 2.9); this.svc.localToWorld(p.pos); p.yaw = this.svc.rotation.y + 0.3; p.mode = 'idle'; }

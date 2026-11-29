@@ -291,7 +291,7 @@ export class OnFoot {
     if (this.o.mode === 'dep' && !this.boarding && cabin.boardingInfo().on) { this.boarding = true; this.onEvent && this.onEvent('boarding'); } // main.js began the boarding session (turnaround flow)
     if (this.o.mode === 'dep' && this.boarding) this._loungeStep(dt);
     const cp = this.camera.position; if (term) term.update(dt, this.time, cp); // [Charter apron]
-    if (this.deplaning) cabin.updateOut(dt, this.time, cp);
+    if (this.deplaning) { cabin.updateOut(dt, this.time, cp); if (cabin.deplaneInfo && cabin.deplaneInfo().done) { this.deplaning = false; this.onEvent && this.onEvent('deplaned'); } } // [Real turnaround] the last passenger out is an event now: the purser reports it and the held-back cleaners are released
     else if (this.boarding) { const done = cabin.update(dt, this.time, cp); if (done && !this.boardingDone) { this.boardingDone = true; this.onEvent && this.onEvent('boarded'); } } else cabin.crowd.commit(this.time, cabin.group.worldToLocal(cp.clone()));
     // events and prompts
     this.prompt = '';
