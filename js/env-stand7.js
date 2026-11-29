@@ -2,8 +2,8 @@
 // Stand 7 at KTPA is the captain's home stand. When he departs KTPA from Stand 7 in an
 // airliner (never the charter PJ-1 — Era Two owns the apron), the automatic turnaround
 // steps aside and HE conducts: a Ramp Sequence panel extends the ground-services idea
-// with CALL / HOLD / RE-SEQUENCE for the three GSE services that share the stand's one
-// equipment lane — Fuel, Baggage & cargo, Catering. The lane is real: only one service
+// with CALL / HOLD / RE-SEQUENCE for the four GSE services that share the stand's one
+// equipment lane — Fuel, Baggage & cargo, Catering, Cabin cleaning. The lane is real: only one service
 // may be in transit at a time, because the shipped choreography routes every vehicle
 // down the same lane (env-turnaround.js Leg paths, x = span/2 + 3.1). A service called
 // while the lane is held waits at staging — visibly named in the panel — until the lane
@@ -22,22 +22,26 @@ import { TYPES } from './ac-types.js';
 export const HOME_ICAO = 'KTPA', HOME_GATE = '7';
 export const LEAD_NAME = 'Ray';
 
-// the three conducted services: crewIds are GroundCrew SERVICES ids (groundcrew.js),
+// the four conducted services: crewIds are GroundCrew SERVICES ids (groundcrew.js),
 // veh are Turnaround vehicle ids (env-turnaround.js); work = docked work seconds.
+// [Real turnaround] cleaning conducts here like everything else — and it is the one
+// boarding waits on: its 45 s of work is the turnaround's cleaning lifecycle (env-
+// turnaround.js CLEAN_WORK_S), so the conductor's dismissal and clean-done land together.
 const SEQ = [
   { id: 'fuel', name: 'Fuel', crewIds: ['fuel'], veh: ['fuel'], work: 80, fee: 160, sub: 'hydrant dispenser · right wing' },
   { id: 'bags', name: 'Baggage & cargo', crewIds: ['bags'], veh: ['belt1', 'belt2', 'cont', 'train'], work: 120, fee: 220, sub: 'belt loaders · ULD loader · baggage train' },
   { id: 'cater', name: 'Catering', crewIds: ['cat1', 'cat2'], veh: ['cat1', 'cat2'], work: 65, fee: 140, sub: 'hi-lift trucks · doors R1 + R2' },
+  { id: 'clean', name: 'Cabin cleaning', crewIds: ['clean'], veh: ['van'], work: 45, fee: 120, sub: 'cleaning crew + van · boarding waits on this one' },
 ];
 const COL = { working: '#55e08f', coming: '#ffb84d', leaving: '#66d7ea', done: '#8e99a8', away: '#4b5563', queued: '#ffb84d', held: '#e06c5f' };
 
 const LINES = {
-  greet: tod => (tod < 720 ? 'Morning' : tod < 1080 ? 'Afternoon' : 'Evening') + ', Captain. Stand 7 — she’s yours. Fuel, bags, catering: your call who takes the lane first.',
+  greet: tod => (tod < 720 ? 'Morning' : tod < 1080 ? 'Afternoon' : 'Evening') + ', Captain. Stand 7 — she’s yours. Fuel, bags, catering, cleaning: your call who takes the lane first.',
   firstDispatch: 'Rolling. One service on the lane at a time — that’s the rule that keeps the paint on.',
   dispatch: n => `${n} is rolling.`,
   queued: (n, h) => `${n} holds at staging — ${h} owns the lane. Re-sequence or hold whoever you like; the lane frees when ${h} parks.`,
   laneFree: n => `Lane’s clear. ${n} — you’re up.`,
-  doneOne: { fuel: 'Fuel’s done — hose in, panel shut.', bags: 'Bags are done. Every can accounted for.', cater: 'Catering’s done and clear of the doors.' },
+  doneOne: { fuel: 'Fuel’s done — hose in, panel shut.', bags: 'Bags are done. Every can accounted for.', cater: 'Catering’s done and clear of the doors.', clean: 'Cabin’s clean — Rosa and Ken have her smelling like new. Boarding can open now, Captain.' },
   doneAll: 'That’s a turnaround, Captain. Stand 7 is clear — push when you’re ready and I’ll walk her out.',
   hold: n => `${n} held. Your ramp, your order.`,
   unhold: n => `${n} released.`,
@@ -285,7 +289,7 @@ export class Stand7 {
       // [1b] the priced second route is always on a queued service's row: hold, re-sequence, or pay — a decision, never dead air
       if (r.route) { r.route.style.display = s.st === 'queued' ? '' : 'none'; r.route.textContent = `2ND ROUTE $${def.fee}`; }
     }
-    this._q('tally').textContent = doneN + ' of 3 complete';
+    this._q('tally').textContent = doneN + ' of ' + SEQ.length + ' complete';
     if (this.leadLine && this._q('lead').textContent !== this.leadLine) this._q('lead').textContent = this.leadLine;
   }
   state() {

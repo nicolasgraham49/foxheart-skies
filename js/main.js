@@ -219,6 +219,11 @@ function foStep(dt) { if (!fo) return;
 // voice comes from that language's crew pool and the locale is passed as the accent request, exactly like
 // atc.say's ME transmissions — so a language with no installed voice goes out lang-only, never silent.
 function foSay(text) { foGesture(foGestureFor(text) || 'glareshield'); const c = atc.foCall(text); speech.say({ channel: 'crew', text: c.s, display: c.d, who: 'FO', voice: () => atc.voiceFor('ME', null, null, c.lg), lang: c.lg === 'ko' ? 'ko-KR' : c.lg === 'es' ? 'es-ES' : c.lg === 'ja' ? 'ja-JP' : 'en-US', accent: c.lg !== 'en' ? [c.lg] : undefined, rate: 1.12, pitch: 0.94, volume: Math.min(1, audio.vol + 0.2), mute: audio.voice === false, maxWait: 15 }); }
+// [Crew voices] the purser on the interphone: cabin-crew calls to the flight deck ride the
+// same crew channel as the FO's callouts (speech.js — priority just under the PA), spoken in
+// the purser's own voice: pa.voiceFor('en') at the PA's cabin-crew pitch (pa.js, who 'crew').
+// EN primary, like the PA lines — these are the captain's airline's own crew.
+function cabSay(text) { speech.say({ channel: 'crew', text, display: text, who: 'PURSER', voice: () => pa.voiceFor('en'), lang: 'en-US', rate: 1.0, pitch: 1.15, volume: Math.min(1, audio.vol + 0.2), mute: audio.voice === false, maxWait: 15 }); }
 const fails = new Failures({ fdm, sys, audio, say: foSay, toast: t => toast(t, 4500), pa: id => paSay(id), assist: () => fdm.assist, onAlert: F => toast(F.title + (F.c === 'r' ? ' · master warning' : ' · master caution'), 4000) });
 function rescueDispatch() { if (!W.started || W.menuMode) return; const b = W.primary; const c = b ? new THREE.Vector3(b.x + (b.geom.cx || 0), 0, b.z + (b.geom.cz || 0)) : fdm.pos.clone(); const d = c.sub(fdm.pos).setY(0); if (d.lengthSq() < 1) d.set(1, 0, 0); const from = fdm.pos.clone().addScaledVector(d.normalize(), 520); from.y = ground(from.x, from.z).h;
   aircraft.updateMatrixWorld(true); rescue.dispatch(from, sys.fire[0].on || sys.fire[1].on); if (!W.rescueT) { W.rescueT = W.simTime; toast('Airport fire and rescue are on their way.', 4000); } }
@@ -524,7 +529,8 @@ async function startFlight(cfg) {
   fdm.ap.autoConfig = cfg.start === 'final' || cfg.start === 'route' || any || cfg.start === 'air'; W.dct = null;
   setTimeOfDay(cfg.tod ?? 1080);
   W.lastTD = null; W.scored = false; W.callLog = []; W.timeAccel = 1; W.offersQuiet = false; W.descending = false; W.push = null; W.autoTaxi = null; W.parkedAt = null; W.tripDone = false; W._tripArm = true; W.divertApt = null; nav.setDivert(null); W.amend = null; nav.setGhost(null); W.unplanned = null; W.arrivalApt = null; W._synthStand = null; W.damage = null; // [Era Four 1e] radio-quiet is a per-flight setting: every flight starts with offers allowed · [Era Four 1c] no unplanned-arrival record, arrival field or synthesized stand carries into a new flight · [Hard landings] and no damage state either
-  showTaxi(null); foot.dispose(); disposeFlightCabin(); W.onFoot = false; $('#foot').hidden = true; W.signs = { belt: true, smoke: true }; W.cabPhase = 'boarding'; W.boarding = null; W.brief = null; W._svcSeen = null; W._beltAutoOff = false; W._cruiseLvlT = 0; Object.assign(CC, { v: 78, cd: {}, warnT: 0, hints: {} }); paLog.length = 0; if (paOpen) togglePA(false); W.signedIn = cfg.start !== 'terminal'; // [Nothing starts until sign-in] only a terminal (on-foot) departure waits for its captain — every other start is live from the first frame, as before
+  showTaxi(null); foot.dispose(); disposeFlightCabin(); W.onFoot = false; $('#foot').hidden = true; W.signs = { belt: true, smoke: true }; W.cabPhase = 'boarding'; W.boarding = null; W.brief = null; W._svcSeen = null; W._beltAutoOff = false; W._cruiseLvlT = 0; W._doorsArmed = false; W._foCalls = null; W._deplTold = false; // [Real turnaround + Crew voices] per-flight latches: the doors ritual fires once, the FO's takeoff callouts re-arm per departure, the deplaning report is said once
+  Object.assign(CC, { v: 78, cd: {}, warnT: 0, hints: {} }); paLog.length = 0; if (paOpen) togglePA(false); W.signedIn = cfg.start !== 'terminal'; // [Nothing starts until sign-in] only a terminal (on-foot) departure waits for its captain — every other start is live from the first frame, as before
   Stories.reset(); // [Stories era] a new flight starts with no story armed
   CrewTalk.reset(); // [Crew conversations] and no crew conversation or interphone state carried over
   Charter.reset(); // [Private charter] and no charter encounter or card carried over
@@ -574,7 +580,7 @@ async function startFlight(cfg) {
     toast(W.charter ? 'On the apron at ' + A.icao + ' — she’s all yours, Captain. Walk the preflight, meet your clients at the stairs, and boarding follows your release.' : cfg.start === 'runway' ? 'Parking brake set. Space releases it; Page Up / Shift adds thrust. T opens the radio.' : cfg.start === 'gate' ? 'At gate ' + W.stand.gateName + '. Press T for the radio: clearance, then pushback (or K to push without ATC).' : cfg.start === 'final' ? 'Autopilot flying the ILS. Press Z to take over, T for the radio.' : cfg.start === 'air' ? 'Airborne near ' + A.icao + ' at ' + Math.round(fdm.pos.y / FT).toLocaleString() + ' ft, autopilot holding a heading for ' + (W.dest ? W.dest.icao : A.icao) + '. T opens the radio; Esc pauses for the Free Flight sandbox controls (time, weather, jump).' : 'Autopilot on NAV. Use . and , for time acceleration. T opens the radio.', 6500); // [Charter apron] a charter start speaks apron, not gates
     // a departure at a gate starts with an EMPTY aircraft: the load waits in the lounge and boards in
     // groups as part of the turnaround (boardingStep conducts; see beginBoarding)
-    if ((cfg.start === 'gate' || cfg.start === 'terminal') && !cfg.menu) W.boarding = { phase: 'pending', t: 0, group: 0, callT: 0, gate: String(W.stand?.gateName || 7) };
+    if ((cfg.start === 'gate' || cfg.start === 'terminal') && !cfg.menu) W.boarding = { phase: 'pending', t: 0, group: 0, callT: 0, cleanTold: false, gate: String(W.stand?.gateName || 7) }; // [Real turnaround] cleanTold: the purser's clean-and-checked report fires once per session
     if (cfg.start === 'terminal' || W.charter) enterFoot('dep'); // [Charter apron] every charter start begins on foot at the jet, whichever flavour was picked
   }
   return true;
@@ -650,6 +656,7 @@ function pushDir() { const b = W.standB; if (!b) return null; const fr = b.b.fra
 function startPushback() {
   const b = W.standB; if (!b || !fdm.onGround) { toast('Pushback is only available at a gate'); return; }
   if (W.boarding && W.boarding.phase !== 'done') finishBoardingNow(); // nobody pushes back with passengers still in the aisle
+  if (W.boarding && W.boarding.phase === 'done') cabSay('Cabin is ready for pushback, Captain.'); // [Crew voices] the purser confirms the cabin for pushback, doors armed and everyone seated
   foot.dispose(); W.onFoot = false; const fr = b.b.frame; const n = V3(fr.nx, 0, fr.nz), u = pushDir();
   const P0 = fdm.pos.clone(), P1 = P0.clone().addScaledVector(n, 30), Rr = 26, C = P1.clone().addScaledVector(n, Rr), P2 = C.clone().addScaledVector(u, -Rr);
   // ground crew first: jet bridge retracts, cones and chocks come away, GPU off, the tug drives in and hooks up (about 7 s)
@@ -686,7 +693,8 @@ function enterFoot(mode) {
   if (mode === 'dep' && W.cfg && (W.cfg.start === 'terminal' || W.charter)) Walkaround.arm(foot); // [Walk-around preflight] terminal departures: the captain walks the jet before boarding (gate starts never arm — unchanged) — [Charter apron] and every charter departure, out on the apron
   foot.onEvent = ev => {
     if (ev === 'checkedin') captainSignedIn(); // [Nothing starts until sign-in] the crew sign-in is the flight's true start
-    if (ev === 'boarding') { const was = W.boarding && W.boarding.phase; if (!beginBoarding()) toast(was === 'pending' && Walkaround.pending() ? 'Boarding waits on your walk-around, Captain — finish it out on the apron, or release boarding at the aircraft door.' : 'Boarding has started. Passengers are taking their seats.', 4000); }
+    if (ev === 'boarding') { const was = W.boarding && W.boarding.phase; if (!beginBoarding()) toast(was === 'pending' && Walkaround.pending() ? 'Boarding waits on your walk-around, Captain — finish it out on the apron, or release boarding at the aircraft door.' : was === 'pending' && !cleanDone() ? cleanWaitMsg() : 'Boarding has started. Passengers are taking their seats.', 4000); } // [Real turnaround] a refused start says WHY — walk-around first, then cleaning
+    if (ev === 'deplaned') { crew.turn && crew.turn.releaseCleaners(); if (!W._deplTold) { W._deplTold = true; cabSay('Deplaning complete, Captain — the cabin is clear.'); } } // [Real turnaround + Crew voices] the last passenger out releases the held-back cleaners, and the purser says so
     if (ev === 'greet') { toast('Cabin crew: “Welcome aboard Nicofoxheart Air, captain!”', 4000); }
     if (ev === 'boarded') { audio.chime(); toast('Boarding complete', 3000); if (!foot.announced) { foot.announced = true; setTimeout(() => announce(), 1200); } }
   };
@@ -767,15 +775,28 @@ function captainAirside() {
 }
 // ---------------------------------------------------------------- real boarding: the gate session.
 // At a gate departure the cabin starts EMPTY and the load waits in the lounge. Boarding is part of the
-// turnaround: with automatic ground services it begins on its own (~15 s in, once the first services are
-// under way); otherwise the captain calls it (J / next step, or walking down the jet bridge on foot).
+// turnaround — and it runs in the real sequence: the cabin is CLEANED first (the turnaround's cleaning
+// lifecycle, env-turnaround.js — 45 s of the van actually working; at Stand 7 the captain conducts it
+// himself), the purser reports the cabin clean and checked, the crew take a short prep beat, and only
+// then does boarding open — on its own with automatic services, or by the captain's call (J / next
+// step, or walking down the jet bridge on foot). Nobody boards a dirty cabin, on any path in.
 // Groups are called rear-rows-first over the PA; on foot the lounge crowd walks the bridge for real and
 // admits the cabin passengers one-for-one at the door, in the cockpit the passengers file in at the L1
-// door on the same group calls. Completion hands back to the normal departure flow (announce + pushback).
+// door on the same group calls. Completion runs the doors ritual (captain's call, purser's confirm)
+// ahead of the purser's welcome and the safety briefing, then hands back to the departure flow.
+// [Real turnaround] the departure cleaning state, read off the live turnaround: other systems
+// (CrewTalk, the service panel) can ask the same question of turn.cleanDone()/cleanState().
+function cleanDone() { const T = crew && crew.turn; return !!(T && T.mode === 'dep' && T.cleanDone()); }
+// [Real turnaround] the truthful "waiting on cleaning" words for a refused boarding call:
+// at Stand 7 cleaning is the captain's own to conduct, so an uncalled van is pointed at the
+// ramp sequence panel — everywhere else (or once it is rolling) Rosa and Ken are simply
+// still working, and the purser's report is the signal to wait for.
+function cleanWaitMsg() { const T = crew && crew.turn; if (T && T.mode === 'dep' && !T.auto && T.cleanState() === 'away') return stand7.active ? 'Boarding waits on cabin cleaning, Captain — at Stand 7 that one is yours to call: Cabin cleaning on the ramp sequence. Boarding opens when Rosa and Ken are done.' : 'Boarding waits on cabin cleaning, Captain — call Cabin cleaning from the services panel and boarding opens when Rosa and Ken are done.'; return 'Boarding waits on cabin cleaning, Captain — Rosa and Ken are still working in there. The purser will call it when the cabin is clean and checked.'; }
 function beginBoarding() {
   const S = W.boarding; if (!S || S.phase !== 'pending') return false;
   if (!W.signedIn) return false; // [Nothing starts until sign-in] every caller — the auto clock, the bridge crossing, the next step — waits for the captain
   if (!Walkaround.boardingOpen()) return false; // [Walk-around preflight] on a terminal departure boarding also waits for the captain's walk-around — or his release at the aircraft (inert on every other start: nothing armed, gate open)
+  if (!cleanDone()) return false; // [Real turnaround] boarding never opens on a dirty cabin — cleaning and the cabin crew's checks finish first, on EVERY path in (auto clock, bridge, next step, foot skip, the seat)
   const c = ensureCabin(); if (!c) return false;
   S.phase = 'boarding'; S.group = 0; S.callT = 0;
   c.beginBoarding(); if (foot.parts && foot.parts.cabin === c) foot.boarding = true;
@@ -783,6 +804,7 @@ function beginBoarding() {
   const dest = W.dest ? (SHORT[W.dest.icao] || W.dest.city) : 'our destination';
   audio.chime(); paSpeak(W.charter ? `Ladies and gentlemen, the Foxheart Charter flight to ${dest} is now boarding ${W.stand && W.stand.remote ? 'at the apron stand' : 'at gate ' + S.gate}. Would our charter guests please make their way to the aircraft.` : `Ladies and gentlemen, Nicofoxheart Air flight four one two to ${dest} is now boarding at gate ${S.gate}. Please have your boarding pass ready, and listen for your group number.`, 'GATE'); // [Charter apron] the charter PA names the apron, not a gate
   toast(W.charter ? 'Your clients are boarding ' + (W.stand && W.stand.remote ? 'at the apron' : 'at gate ' + S.gate) + ' — all ' + W.charter.n + ' of them.' : 'Boarding has begun at gate ' + S.gate + ' — the cabin fills group by group.', 4500); // [Charter apron]
+  cabSay(W.charter ? 'Captain, your guests are coming aboard — we will look after them.' : 'Boarding now, Captain — we have them at the door. I will call you when the cabin is secure.'); // [Crew voices] the purser checks in on the interphone as the first passengers step on
   return true;
 }
 function callBoardingGroup(g) {
@@ -796,29 +818,52 @@ function callBoardingGroup(g) {
 function boardingStep(dt) { // dt is sim seconds; called from cabinStep every frame
   const S = W.boarding; if (!S || W.menuMode || !W.started) return;
   if (!W.signedIn && captainAirside()) captainSignedIn(); // [Nothing starts until sign-in] airside ⇒ signed in (see captainAirside)
-  if (S.phase === 'pending') { if ((crew.autoServices || stand7.active) && W.signedIn) { S.t += dt; if (S.t > 15) beginBoarding(); } return; } // [HOME FIELD 1a] at Stand 7 the captain conducts the services by hand (autoServices held off), but boarding keeps its normal clock — the sequence panel replaces the conductor, not the cabin
+  if (S.phase === 'pending') {
+    // [Real turnaround] the purser reports the moment cleaning and the cabin checks are done —
+    // once, to a captain who is there to hear it (if cleaning finished before sign-in, the
+    // report lands on the first signed-in frame).
+    if (W.signedIn && cleanDone() && !S.cleanTold) { S.cleanTold = true; cabSay('Captain — cleaning is complete and the cabin checks are done. We are ready to board.'); }
+    // …and only then does the clock run: a short crew-prep beat (6 s — the cabin crew's safety
+    // checks) after clean-done, then boarding opens on its own with automatic services, or at
+    // Stand 7 where the captain conducts ([HOME FIELD 1a] stand7.active stands in for
+    // autoServices — he runs cleaning from the sequence panel, boarding still opens itself).
+    // A manual gate waits for his call, gated by the same cleanDone() inside beginBoarding().
+    if ((crew.autoServices || stand7.active) && W.signedIn && cleanDone()) { S.t += dt; if (S.t > 6) beginBoarding(); }
+    return;
+  }
   if (S.phase !== 'boarding') return;
   const c = cabinObj(); if (!c) return;
   const info = c.boardingInfo();
-  if (info.done) { S.phase = 'done'; if (foot.parts && foot.parts.cabin === c) foot.boardingDone = true;
-    if (!W.onFoot) { audio.chime(); announce(); } return; } // on foot, foot's own 'boarded' event announces
+  if (info.done) { S.phase = 'done'; doorsArmed(); if (foot.parts && foot.parts.cabin === c) foot.boardingDone = true;
+    if (!W.onFoot) { audio.chime(); announce(); } return; } // on foot, foot's own 'boarded' event announces — the doors ritual above fires on both paths
   S.callT += dt;
   if (S.group === 0) { if (S.callT > 6) callBoardingGroup(1); return; }
   const G = info.groups[S.group - 1];
   if (G && S.group < info.groups.length && (info.gEntered >= G.size || S.callT > 55)) callBoardingGroup(S.group + 1);
 }
+// [Crew voices] boarding complete: the doors ritual, in the real order — the captain calls
+// it on the PA, the purser confirms on the interphone. It fires on the phase→'done'
+// transition (boardingStep) and on the captain's deliberate skip-ahead (finishBoardingNow,
+// pushback's force-complete) — always ahead of the safety briefing, which only starts on a
+// later frame once briefStep sees phase 'done'. Once per flight (W._doorsArmed).
+function doorsArmed() {
+  if (W._doorsArmed) return; W._doorsArmed = true;
+  paSpeak('Flight attendants, prepare doors for departure and cross-check.', 'CAPTAIN');
+  setTimeout(() => { if (W.boarding && W.boarding.phase === 'done') cabSay('Doors armed and cross-checked — cabin secure, captain.'); }, 2600);
+}
 function finishBoardingNow() { // the game's skip-ahead idiom: wrap boarding up and seat whoever is left
   const S = W.boarding; if (!S || S.phase === 'done') return;
   const c = cabinObj(); if (c) c.seatAll();
   if (foot.parts) foot.boardingDone = true;
-  S.phase = 'done'; toast('Boarding complete — everyone is aboard.', 3500);
+  S.phase = 'done'; doorsArmed(); toast('Boarding complete — everyone is aboard.', 3500); // [Crew voices] a deliberate wrap-up still closes the doors properly
   StairsBus.cancel(); // [Stairs + bus] boarding wrapped up early — the bus heads back
 }
 function takeSeat() {
   captainSignedIn(); // [Nothing starts until sign-in] taking the seat is taking command — the gate releases here, so no path can strand the flight
   const BS = W.boarding;
   if (BS && BS.phase === 'boarding') { if (W.charter) StairsBus.collectAll(); else foot.parts?.cabin.setFeeder?.('door'); } // boarding continues behind the captain — [Stairs + bus] on a charter the bus keeps driving the admits and gathers whoever is still in the hall; on an airline flight the lounge hands over to the door clock
-  else { if (!foot.boardingDone) { audio.chime(); foot.boardingDone = true; foot.parts?.cabin.seatAll(); } if (BS && BS.phase === 'pending') BS.phase = 'done'; }
+  else if (BS && BS.phase === 'pending') { foot.parts?.cabin.setFeeder?.('door'); } // [Real turnaround] taking the seat no longer wraps a pending session up as 'done': the cabin may still be dirty, and boarding runs its real course (clean → prep → board) behind the seated captain, on the door clock
+  else { if (!foot.boardingDone) { audio.chime(); foot.boardingDone = true; foot.parts?.cabin.seatAll(); } }
   W.onFoot = false; foot.active = false; foot.hideInteriors(false);
   try { document.exitPointerLock && document.exitPointerLock(); } catch (e) { }
   $('#foot').hidden = true; $('#flight').hidden = false; setView('cockpit'); look.yaw = 0; look.pitch = -13; look.target = null;
@@ -830,6 +875,7 @@ function parkAtGate(st) {
   // shut down at the gate: APU on, engines off, beacon off; the purser welcomes everyone, then the seat belt sign goes off
   Object.assign(sys.sw, { master1: false, master2: false, apuMaster: true, apuBleed: true, beacon: false }); sys.apuN = 100; sys.apuFlap = 1; W.autoStart = null;
   setTimeout(() => { if (W.parkedAt === st) paSay('arrival'); }, 1500); setTimeout(() => { if (W.parkedAt === st) setSigns(false, W.signs.smoke); }, 9000); aircraft.position.copy(fdm.pos); aircraft.quaternion.copy(fdm.q); aircraft.updateMatrixWorld(true);
+  setTimeout(() => { if (W.parkedAt === st) cabSay('Doors to manual and cross-checked, Captain — deplaning now.'); }, 4500); // [Crew voices] the arrival mirror of the doors ritual: after the purser's welcome PA, the doors come to manual and the passengers start out
   // [Era Four 1c] the apron arrival generalizes the charter branch: a charter
   // flight, a remote stand, or ANY field whose ground class is not 'full'
   // arrives the Era Two way — stairs + bus on the apron, no jet bridge, no
@@ -838,6 +884,7 @@ function parkAtGate(st) {
   const apronArr = !!W.charter || !!st.remote || (b.b.ground && b.b.ground.cls !== 'full');
   foot.build({ mode: 'arr', apt: b.apt, b, stand: st, dest: W.cfg.apt, featured: featured(), apron: apronArr }); foot.hideInteriors(false); // [Charter apron] a charter arrival builds the apron session — the captain steps off onto the apron
   crew.atStand(aircraft, ground, true);
+  crew.turn.holdCleaners(); // [Real turnaround] the arrival cleaners hold back until deplaning completes — nobody cleans around passengers still leaving (the turnaround releases them itself if the captain never steps out)
   if (apronArr) StairsBus.setupArrival(scene, aircraft, ground(aircraft.position.x, aircraft.position.z).h, W.charter ? W.charter.n : (TYPE.cabin.pax || 0)); else st.jb?.userData?.setDocked?.(true); // [Stairs + bus] an apron arrival gets the stairs + bus, not the bridge
   toast(apronArr ? 'Parked on the apron at ' + b.apt.icao + '. Press Enter to stand up and walk out with ' + (W.charter ? 'your clients.' : 'the passengers.') : 'Parked at gate ' + st.gateName + '. Press Enter to stand up and walk out with the passengers.', 6000); // [Charter apron] — [Era Four 1c] apron wording at any non-full field
 }
@@ -1135,7 +1182,19 @@ function cabinPhaseStep(dt) {
   // himself) the FO never touches it again this flight, and never fights the captain for it.
   if (W.cabPhase === 'cruise' && W.signs.belt && !W._beltAutoOff) {
     W._cruiseLvlT = Math.abs(vs) < 500 && altFt > 10000 ? (W._cruiseLvlT || 0) + dt : 0;
-    if (W._cruiseLvlT > 5 && !(W.gust > 2.5)) { W._beltAutoOff = true; setSigns(false, W.signs.smoke, true); toast('First officer: seat belt sign off — cabin service can begin', 4500); }
+    if (W._cruiseLvlT > 5 && !(W.gust > 2.5)) { W._beltAutoOff = true; setSigns(false, W.signs.smoke, true); foSay('Seat belt sign off, Captain — the cabin crew can start their service.'); toast('First officer: seat belt sign off — cabin service can begin', 4500); } // [Crew voices] the FO's belt-sign duty is spoken now, not just toasted — the toast stays, as it does for his other switch work
+  }
+  // [Crew voices] the phase changes speak, like a real crew day: the cabin crew are called to
+  // their stations as the takeoff roll begins, the captain announces the descent, and the
+  // cabin is prepared for landing. Each line is the PA panel's own (pa.js) — fired here on
+  // the transition instead of waiting for a manual key — and each is skipped if the captain
+  // already said it himself this stretch (paSay's own cooldown map, CC.cd, would otherwise
+  // charge him comfort for a repeat). The takeoff call only counts on the ground roll: the
+  // airborne boarding/taxi→takeoff branch (air starts, finals) is not a departure.
+  if (W.cabPhase !== ph) {
+    if (W.cabPhase === 'takeoff' && fdm.onGround && CC.cd.crew_takeoff == null) paSay('crew_takeoff');
+    else if (W.cabPhase === 'descent' && ph === 'cruise' && CC.cd.descent == null) paSay('descent');
+    else if (W.cabPhase === 'landing' && CC.cd.crew_landing == null) paSay('crew_landing');
   }
   const c = cabinObj(); if (c && c.crowd && c.crowd.cabinPhase && c._cabPh !== W.cabPhase) { c._cabPh = W.cabPhase; c.crowd.setSvcPlan?.(svcPlanFor()); c.crowd.cabinPhase(W.cabPhase || 'boarding'); } // also brings a newly built cabin up to date
 }
@@ -1393,7 +1452,7 @@ function nextStep() {
     if (W.damage) return null; // [Hard landings] no gate/taxi/start steps for a damaged jet — the ECAM/evac steps above are its whole world now
     if (W.autoStart) return { label: (AUTOSTART[Math.min(W.autoStart.i, AUTOSTART.length - 1)][0]) + '…', run: null };
     if (atcStep && ['rb', 'ho', 'clr'].includes(o.id)) return atcStep;
-    { const bs = W.boarding; if (bs && bs.phase === 'pending') return { label: 'Begin boarding', run: () => beginBoarding() }; if (bs && bs.phase === 'boarding') return { label: 'Finish boarding now', run: () => finishBoardingNow() }; }
+    { const bs = W.boarding; if (bs && bs.phase === 'pending') return { label: 'Begin boarding', run: () => { if (!beginBoarding() && !cleanDone()) toast(cleanWaitMsg(), 4500); } }; if (bs && bs.phase === 'boarding') return { label: 'Finish boarding now', run: () => finishBoardingNow() }; } // [Real turnaround] a refused start says why, here too
     if (atcStep && o.id === 'push') return atcStep;
     if (!eng) return { label: 'Start engines', run: startEngines };
     if (W.push && !W.push.done) return { label: 'Pushback in progress…', run: null };
@@ -1865,6 +1924,31 @@ function cabinStep(dt) { // flight cabin (people, crew director) + cabin crew ph
   briefStep(W.paused ? 0 : dt * W.timeAccel);
   svcPaStep();
   if (W.started && !W.menuMode) cabinPhaseStep(dt);
+  foCallStep();
+}
+// ---------------------------------------------------------------- [Crew voices] the first officer's
+// takeoff callouts on EVERY roll — eighty knots, V1, rotate, positive rate — the cadence
+// the failures script runs for its engine-failure-at-V1 case (failures.js), generalised to
+// the normal departure. Thresholds mirror that script exactly (speeds() for V1/VR; liftoff
+// at vel.y > 1.5 with 30 ft of radio altitude for positive rate). The callout is a callout:
+// the gear stays the captain's to raise, as the failures script leaves it too.
+// CRITICAL: the failure script OWNS its roll. If a V1 failure is armed (fails.armV1) or any
+// failure is active (the V1 engine failure joins fails.active the instant it triggers),
+// this stays silent for the whole roll — checked when the roll arms AND again at the V1
+// point — so the two never talk over each other. (fails.v1Calls is deliberately NOT part
+// of the test: failures.reset() never clears it, so a stale object would mute clean rolls
+// on later flights; armV1 + active cover the real window exactly.)
+function foCallStep() {
+  if (!W.started || W.menuMode) return;
+  const f = fdm;
+  if (f.onGround && f.ias < 30) { W._foCalls = null; return; } // parked, taxiing, or rolling out after landing: re-arm for the next departure
+  if (!W._foCalls) { if (!(f.onGround && f.tl > 0.5 && f.ias >= 30)) return; W._foCalls = { s80: false, v1: false, vr: false, pos: false, fail: !!(fails.armV1 || fails.active.length) }; }
+  const C = W._foCalls; if (C.fail) return;
+  const sp = f.speeds();
+  if (!C.s80 && f.onGround && f.ias >= 80) { C.s80 = true; foSay('Eighty knots.'); foSay('Checked.'); } // the PM calls it, the PF answers — the FO voices the exchange, as the failure script voices its whole sequence
+  if (!C.v1 && f.onGround && f.ias >= sp.v1) { if (fails.armV1 || fails.active.length) { C.fail = true; return; } C.v1 = true; foSay('V one.'); }
+  if (!C.vr && f.onGround && f.ias >= sp.vr) { C.vr = true; foSay('Rotate.'); }
+  if (!C.pos && !f.onGround && f.vel.y > 1.5 && f.ra / FT > 30) { C.pos = true; foSay('Positive rate — gear up.'); }
 }
 const _c2s = {}, _cabCam = new THREE.Vector3();
 // [Perf] per-frame scratch (was: fresh Vector3/Matrix4/array allocations every frame
@@ -2056,7 +2140,7 @@ function footInteract() {
 }
 function footSkip() {
   // [Nothing starts until sign-in] the J crew path is exempt from the terminal flow by design — skipping ahead IS taking command, so it releases the gate before boarding is called.
-  if (W.footMode === 'dep') { foot.pos.copy(foot.routeToCockpit[foot.routeToCockpit.length - 1]); foot.floorY = foot.pos.y; foot.boarding = true; captainSignedIn(); Walkaround.release(); beginBoarding(); } // [Walk-around preflight] the skip IS the captain taking command — it releases the preflight gate too, so no path can strand the flight
+  if (W.footMode === 'dep') { foot.pos.copy(foot.routeToCockpit[foot.routeToCockpit.length - 1]); foot.floorY = foot.pos.y; foot.boarding = true; captainSignedIn(); Walkaround.release(); if (!beginBoarding() && W.boarding && W.boarding.phase === 'pending' && !cleanDone()) toast(cleanWaitMsg(), 5000); } // [Walk-around preflight] the skip IS the captain taking command — it releases the preflight gate too, so no path can strand the flight — [Real turnaround] but it does not skip the cleaning: the session stays pending and opens itself when the cabin is clean
   else { foot.pos.copy(foot.exitPos).add(V3(0, 0, 0)); foot.floorY = foot.pos.y; foot.pos.addScaledVector(foot.parts.n, 3); }
 }
 function updateParkPrompt() {

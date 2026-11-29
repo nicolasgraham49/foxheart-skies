@@ -681,12 +681,18 @@ export function buildCabin(icao, rnd) {
     if (group.visible) crowd.commit(t, cam ? group.worldToLocal(cam.clone()) : null);
     return done;
   };
-  const deplane = () => { let i = 0; for (const p of crowd.p.slice(0, N - 2)) { if (p.baby) { p.hidden = true; continue; } p.state = 'out'; p.mode = 'stand'; p.act = 'idle'; p.y = fl; p.delay = 1 + (i++) * 0.85; } };
+  // [Real turnaround] deplaning carries a completion signal now (boardingInfo's mirror):
+  // on = deplane() was called, done = nobody is left in state 'out'. The arrival
+  // turnaround holds its cleaners on it, and the purser reports on it.
+  let depOn = false, depDone = false;
+  const deplane = () => { depOn = true; depDone = false; let i = 0; for (const p of crowd.p.slice(0, N - 2)) { if (p.baby) { p.hidden = true; continue; } p.state = 'out'; p.mode = 'stand'; p.act = 'idle'; p.y = fl; p.delay = 1 + (i++) * 0.85; } };
+  const deplaneInfo = () => ({ on: depOn, done: depDone });
   const updateOut = (dt, t, cam) => {
     for (const p of crowd.p.slice(0, N - 2)) { if (p.state !== 'out') continue; p.delay -= dt; if (p.delay > 0) continue; p.mode = 'walk';
       const ax = p.aisleX ?? aisleOf(p.target.x);
       if (Math.abs(p.x - ax) > 0.05 && p.z > CABIN.door.z + 0.7) { p.x -= Math.sign(p.x - ax) * Math.min(Math.abs(p.x - ax), 0.8 * dt); p.yaw = -Math.sign(p.x - ax) * Math.PI / 2; }
       else if (p.z > CABIN.door.z + 0.2) { p.z -= 1.05 * dt; p.yaw = Math.PI; } else { p.x -= 1.0 * dt; p.yaw = -Math.PI / 2; if (p.x < CABIN.door.x - 0.42) { p.state = 'gone'; p.hidden = true; } } }
+    if (depOn && !depDone) depDone = !crowd.p.slice(0, N - 2).some(p => p.state === 'out'); // [Real turnaround] the last passenger is out
     if (group.visible) crowd.commit(t, cam ? group.worldToLocal(cam.clone()) : null); // [Perf] same hidden-cabin gate as update()
   };
   // in-flight life: reactions to the PA, signs and the ride; a few passengers get up when the belt sign is off
@@ -732,7 +738,7 @@ export function buildCabin(icao, rnd) {
   const setSigns = (belt, smoke) => { if (belt && !sign.belt) { react('buckle', 4); LV.crewT = 60; LV.crewDir = 1; } sign.belt = belt; sign.smoke = smoke; paintSigns(); };
   const light = k => { sign.k = k; paintSigns(); shell?.setK(k); };
   crowd.commit(0);
-  return { group, zones, update, updateOut, deplane, crowd, mat, boarders, baby, seatsTotal: seats.length, seatAll, live, react, setSigns, light, sign, setScreen: shell?.setScreen || null, beginBoarding, callGroup, admitNext, setFeeder, boardingInfo, demoX: CABIN.aisleXs[0], aisleXs: CABIN.aisleXs.slice(), dispose() { group.traverse(o => { if (o.geometry && true) o.geometry.dispose(); }); at?.tex.dispose(); shell?.dispose(); } };
+  return { group, zones, update, updateOut, deplane, deplaneInfo, crowd, mat, boarders, baby, seatsTotal: seats.length, seatAll, live, react, setSigns, light, sign, setScreen: shell?.setScreen || null, beginBoarding, callGroup, admitNext, setFeeder, boardingInfo, demoX: CABIN.aisleXs[0], aisleXs: CABIN.aisleXs.slice(), dispose() { group.traverse(o => { if (o.geometry && true) o.geometry.dispose(); }); at?.tex.dispose(); shell?.dispose(); } };
 }
 function signTexture(kind) {
   const c = document.createElement('canvas'); c.width = 128; c.height = 64; const x = c.getContext('2d');
