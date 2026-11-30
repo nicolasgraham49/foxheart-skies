@@ -166,7 +166,13 @@ export class FDM {
   contact(dt, env, fwd, right, tq, F) {
     const qinv = this.q.clone().invert();
     const wasGround = this.onGround; let anyMain = false, any = false;
-    const gearOk = this.gearPos > 0.97;
+    // [Gear-off slide] a tier 2/3 touchdown tears the gear off: main.js writes
+    // the tier into gearDamage from hardTierFor (the one tier source — the FDM
+    // only consumes it, so the two can never disagree), and from then on the
+    // airframe is gearless: no gear forces, the belly slide below owns the
+    // rollout. Tier 1 (bent) and normal landings keep gearOk exactly as before.
+    const torn = this.gearDamage >= 2;
+    const gearOk = this.gearPos > 0.97 && !torn;
     const hFwd = new THREE.Vector3(fwd.x, 0, fwd.z).normalize(), hRight = new THREE.Vector3(-hFwd.z, 0, hFwd.x);
     const wet = env.wet || 0;
     for (let i = 0; i < 3; i++) {
@@ -196,9 +202,19 @@ export class FDM {
         this.events.push({ t: 'touchdown', v: this.vel.y });
       }
     }
-    if (!gearOk) { // gear up: nacelles + belly are the contact points
+    if (!gearOk) { // gear up (or torn off): nacelles + belly are the contact points
       const e0 = this.euler(); if (!this.belly) { const near = this.spec.belly.slice(0, 3).some(pr => { const pw = new THREE.Vector3(...pr).applyQuaternion(this.q).add(this.pos); return pw.y < env.ground(pw.x, pw.z).h + 0.05; });
-        if (near && this.vel.y > -3.2 && Math.abs(e0.bank) < 9 && !env.ground(this.pos.x, this.pos.z).water) { this.belly = { vs: this.vel.y, t: this.time }; if (!this.td) { this.td = { vs: this.vel.y, ias: this._ias, t: this.time, x: this.pos.x, z: this.pos.z, pitch: e0.pitch, bank: e0.bank, ils: this.ap.ils, gs: Math.hypot(this.vel.x, this.vel.z), belly: true }; } this.events.push({ t: 'belly', v: this.vel.y }); } }
+        // [Leeway — Nicolas's call, Nov 29] forgiving belly window: a firm gear-up arrival (to -5.5 m/s ≈ -1080 fpm, bank to 15°) slides instead of crashing. It's a game, not flight school.
+        // [Gear-off slide] a TORN gear engages the belly unconditionally (land
+        // only): the leeway window forgives a pilot's gear-up arrival — it is
+        // not a second chance to crash a jet whose gear already tore off at a
+        // tier 2/3 touchdown, whatever sink she carries into the settle.
+        if (near && !env.ground(this.pos.x, this.pos.z).water && (torn || (this.vel.y > -5.5 && Math.abs(e0.bank) < 15))) { this.belly = { vs: this.vel.y, t: this.time }; if (!this.td) { this.td = { vs: this.vel.y, ias: this._ias, t: this.time, x: this.pos.x, z: this.pos.z, pitch: e0.pitch, bank: e0.bank, ils: this.ap.ils, gs: Math.hypot(this.vel.x, this.vel.z), belly: true }; } this.events.push({ t: 'belly', v: this.vel.y }); } }
+      if (torn && !this.belly) { // gear gone but the belly is not down yet: she is
+        // dropping the last of the gear height — count the imminent contact so
+        // onGround never flickers off (no spurious liftoff) on the way down.
+        const dropping = this.spec.belly.slice(0, 3).some(pr => { const pw = new THREE.Vector3(...pr).applyQuaternion(this.q).add(this.pos); return pw.y < env.ground(pw.x, pw.z).h + 1.0; });
+        if (dropping) anyMain = true; }
       if (this.belly) { this.scrape = 0;
         for (const pr of this.spec.belly) { /* nacelles, belly, nose, tail cone */ const rw = new THREE.Vector3(...pr).applyQuaternion(this.q), pw = rw.clone().add(this.pos), g = env.ground(pw.x, pw.z), c = g.h - pw.y + 0.03; if (c <= -0.3) continue; anyMain = any = true; if (c <= 0) continue; // within 30 cm counts as on the ground (no liftoff flicker)
           const vw = this.vel.clone().add(new THREE.Vector3().crossVectors(this.w.clone().applyQuaternion(this.q), rw)); const Fn = Math.max(0, 2.2e6 * c - 3e5 * vw.y); const vh = new THREE.Vector3(vw.x, 0, vw.z); const sp = vh.length();

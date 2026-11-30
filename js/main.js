@@ -237,34 +237,52 @@ function emergencyStep(dt) { // scraping noise on a belly slide; the rescue serv
 // touchdown sink rate the score path already computes, and the emergency
 // services come to the aircraft where it stopped. There is NO hard-landing
 // dialog: the FDM's old 'Hard landing beyond structural limits' crash (which
-// fed showCrash) is gone from fdm.js, and a damaged arrival never shows the
-// #result overlay — the landing is still scored and logged exactly as before
-// (showScore), and the trip still closes through finishTrip's bookkeeping,
-// in place, with the response on scene.
-//   tier 1 · HARD        > 600 fpm — bent gear, smoke, she sits crooked and
-//                          cannot taxi; ARFF rolls and stages around her.
-//   tier 2 · SEVERE      > 850 fpm — gear collapsed, ENG 1 FIRE through the
+// fed showCrash) is gone from fdm.js, and a WRECKED arrival (tier 2/3) never
+// shows the #result overlay — the landing is still scored and logged exactly
+// as before (showScore), and the trip still closes through finishTrip's
+// bookkeeping, in place, with the response on scene. A tier 1 arrival is the
+// exception since the leeway pass below: she finishes the trip at the gate
+// like any other arrival, hard landing and all.
+// [Leeway — Nicolas's call, Nov 29] the original tiers (600/850/1150) called a
+// firm 3°-glidepath arrival flown without a big flare (~600-750 fpm, on the
+// centreline, in the zone) a bent-gear trip-ender — too strict for his game.
+// Tiers raised ~1.5×, and tier 1 no longer ends the trip on the runway: only
+// a genuinely violent arrival earns the gear-off emergency he describes.
+//   tier 1 · HARD        > 900 fpm — bent gear, smoke, she sits crooked, but
+//                          she can LIMP to the gate under a ~10 kt taxi
+//                          governor; ARFF rolls and follows her in.
+//   tier 2 · SEVERE      > 1250 fpm — gear collapsed, ENG 1 FIRE through the
 //                          existing failures system (flames + smoke, foam),
 //                          engines shut down at the stop, evacuation, ARFF.
-//   tier 3 · DESTRUCTIVE > 1150 fpm — both engines burning, explosion burst
+//   tier 3 · DESTRUCTIVE > 1650 fpm — both engines burning, explosion burst
 //                          on impact, wreck tilt, evacuation, ARFF.
-function hardTierFor(fpm) { return fpm > 1150 ? 3 : fpm > 850 ? 2 : fpm > 600 ? 1 : 0; }
+function hardTierFor(fpm) { return fpm > 1650 ? 3 : fpm > 1250 ? 2 : fpm > 900 ? 1 : 0; }
 function applyHardLanding(fpm) {
   const tier = hardTierFor(fpm); if (!tier || W.damage) return;
   const D = W.damage = { tier, fpm, gear: tier === 1 ? 'bent' : 'collapsed', smoke: true, fire: tier >= 2, exploded: tier === 3, dispatched: false, stopped: false, ended: false, stopT: 0, endAt: 0, t: W.simTime };
-  fdm.gearDamage = tier;
+  fdm.gearDamage = tier; // [Gear-off slide] tier >= 2: the FDM reads this and tears the gear off — the rollout becomes a real belly slide (scrape, sparks, belly friction) into the same stop damageStep closes in place
   aircraft.position.copy(fdm.pos); aircraft.quaternion.copy(fdm.q); aircraft.updateMatrixWorld(true);
   if (tier === 3) { rescue.burst(aircraft); audio.thump(1); pad.rumble(1, 1, 900); }
   if (D.fire) { if (!fails.has('fire1')) fails.trigger('fire', { eng: 0 }); if (tier === 3 && !fails.has('fire2')) fails.trigger('fire', { eng: 1 }); W.foam = true; }
   rescueDispatch(); D.dispatched = rescue.trucks.length > 0;
-  toast(tier === 3 ? 'Impact — she is down and burning. Fire crews are rolling.' : tier === 2 ? 'Severe landing — gear collapsed, engine fire. Emergency services are rolling.' : 'Hard landing — the gear is bent and she is smoking. Fire crews are rolling.', 6000);
+  toast(tier === 3 ? 'Impact — she is down and burning. Fire crews are rolling.' : tier === 2 ? 'Severe landing — gear collapsed, engine fire. Emergency services are rolling.' : 'Hard landing — gear bent and smoking. Limp her to the gate, slow and gentle.', 6000);
 }
-function damageStep(dt) { // a damaged jet cannot taxi to a gate: brakes bite, the
-  // fire tiers shut down at the stop, the evacuation runs, and once the
-  // response has staged (or a long grace has passed) the trip closes IN PLACE
-  // through finishTrip — no gate, no jet bridge, no walk-out.
+function damageStep(dt) { // a WRECKED jet (tier 2/3) cannot taxi to a gate: brakes
+  // bite, the fire tiers shut down at the stop, the evacuation runs, and once
+  // the response has staged (or a long grace has passed) the trip closes IN
+  // PLACE through finishTrip — no gate, no jet bridge, no walk-out. Tier 1 is
+  // the leeway exception (Nov 29): bent gear only — no brake bite, no forced
+  // stop; a ground-speed governor keeps her at a ~10 kt limp (taxi thrust
+  // capped, brakes riding her down past it), ARFF follows her to the gate
+  // (the trucks' slots track the airframe), and the trip completes through
+  // the normal parkAtGate path.
   const D = W.damage; if (!D) return;
-  if (fdm.onGround) { fdm.brake = Math.max(fdm.brake, D.tier === 1 ? 0.5 : 1); if (D.tier >= 2) fdm.tl = Math.min(fdm.tl, 0.05); }
+  if (D.tier === 1) {
+    if (fdm.onGround) { fdm.tl = Math.min(fdm.tl, 0.4); const gs1 = Math.hypot(fdm.vel.x, fdm.vel.z) / KT; if (gs1 > 10) fdm.brake = Math.max(fdm.brake, gs1 > 13 ? 0.85 : 0.5); }
+    if (!D.dispatched && fdm.onGround) { rescueDispatch(); D.dispatched = rescue.trucks.length > 0; }
+    return;
+  }
+  if (fdm.onGround) { fdm.brake = Math.max(fdm.brake, 1); fdm.tl = Math.min(fdm.tl, 0.05); }
   if (!D.dispatched && fdm.onGround) { rescueDispatch(); D.dispatched = rescue.trucks.length > 0; }
   const gs = Math.hypot(fdm.vel.x, fdm.vel.z) / KT;
   if (fdm.onGround && gs < 2) { D.stopT += dt; fdm.parkBrake = true; if (D.tier >= 2) fdm.engRun = [false, false]; } else D.stopT = 0;
@@ -908,10 +926,13 @@ function finishTrip() {
   const charterNote = W.charter ? Charter.completeTrip({ from: from.icao, to: to.icao, score: s?.score ?? null, grade: s?.grade || null, fpm: s?.fpm ?? null }) : null; // [Private charter] the clients' note lands with the trip, the landing recorded as their satisfaction
   const amendLine = entry.amends ? `<p style="color:var(--mute);margin:8px 0 0">Filed ${entry.planned} · flown ${entry.flown} — amended in the air (${entry.amends.join(', ')}).</p>` : entry.unplanned ? `<p style="color:var(--mute);margin:8px 0 0">Filed ${entry.planned} · flown ${entry.flown} — landed where the day took you.</p>` : ''; // [Era Four 1a] planned vs flown, stated plainly — [Era Four 1c] the unplanned line states the same facts with no amend language
   $('#resultBox').innerHTML = `<span class="eyebrow">Trip complete · ${from.icao} → ${to.icao}</span><h2>Welcome to ${SHORT[to.icao] || to.city}</h2><p style="color:var(--mute);margin:0">${W.charter ? 'Your charter is in the logbook' : 'Flight 412 is in the logbook'}${s ? ` with a ${s.grade} landing (${s.score}/100, ${s.fpm} fpm)` : ''}. ${W.charter ? 'Thank you for looking after them, captain.' : 'Thanks for flying Nicofoxheart Air.'}</p>${amendLine}${storyLetter ? '<p style="color:var(--fox2);margin:8px 0 0">✉ A letter is waiting in your logbook.</p>' : ''}${charterNote ? '<p style="color:var(--fox2);margin:8px 0 0">✦ Your clients left a note in the Charter Book.</p>' : ''}<div class="btnrow"><button class="go" id="rMenu">Main menu</button><button class="go ghost" id="rCont">Keep exploring</button></div>`;
-  // [Hard landings] a damaged arrival ends in place with the response on scene:
-  // the bookkeeping above (logbook, Stories, Charter) all still lands, but NO
-  // dialog is shown — the captain stays with the aircraft and the crews.
-  if (W.damage) { $('#result').hidden = true; toast(W.damage.fire ? 'The trip ends here — fire crews have her. The landing is in your logbook.' : 'The trip ends here — she is going nowhere on that gear. The landing is in your logbook.', 7000); return; }
+  // [Hard landings] a WRECKED arrival (tier 2/3) ends in place with the response
+  // on scene: the bookkeeping above (logbook, Stories, Charter) all still
+  // lands, but NO dialog is shown — the captain stays with the aircraft and
+  // the crews. [Leeway Nov 29] a tier 1 arrival reaches this through the gate
+  // like any other flight, so she gets the normal trip-complete dialog — the
+  // logbook entry above still records the hard landing.
+  if (W.damage && W.damage.tier >= 2) { $('#result').hidden = true; toast(W.damage.fire ? 'The trip ends here — fire crews have her. The landing is in your logbook.' : 'The trip ends here — she is going nowhere on that gear. The landing is in your logbook.', 7000); return; }
   $('#result').hidden = false; $('#rMenu').onclick = () => { $('#result').hidden = true; toMenu(); }; $('#rCont').onclick = () => { $('#result').hidden = true; W.tripDone = false; };
 }
 function nearestFreeStand(maxD) { const b = W.primary; if (!b) return null;
@@ -993,6 +1014,17 @@ const atcCtx = {
       locDots: d && d.valid ? d.locDots : 0, gsDots: d && d.valid ? d.gsDots : 0, onDepRwy: onRunwayOf(W.depIls), onArrRwy: onRunwayOf(arrIls) }; },
   assist: () => fdm.assist, pushing: () => !!W.push, boardingDone: () => !W.boarding || W.boarding.phase === 'done', // [Departure rush fix] ATC offers/executes pushback only once boarding is complete; starts with no boarding session (runway/final/air) have W.boarding null and are unaffected
   onRoute: () => !!(W.route && fdm.ap.lat === 'NAV'),
+  navTrack() { // [Playtest fix · check heading] the pilot's navigation truth for ATC's heading
+    // monitor: when he is established on a route — AP engaged in NAV, steering the active leg —
+    // the desired track is the LIVE bearing to that leg's waypoint (world frame, the same frame
+    // as state().trk). The route bends leg to leg, so this is the only honest standard; a frozen
+    // assigned heading, or a direct bearing to a fix his plan sequences past, is not. Null when
+    // he is not on a route (vectors / HDG select / AP off): there ATC's own assignment rules.
+    const ap = fdm.ap; if (!ap.on || fdm.onGround || ap.lat !== 'NAV') return null;
+    if (ap.route && ap.route.length) { const wp = ap.route[Math.min(ap.wp, ap.route.length - 1)]; if (wp && wp.x != null) { const dx = wp.x - fdm.pos.x, dz = wp.z - fdm.pos.z; if (dx * dx + dz * dz > 100) return { trk: (Math.atan2(dx, -dz) * R2D + 360) % 360, leg: wp.name || null }; } return null; }
+    if (nav.arr) { const dx = W.geo.x(nav.arr.lon) - fdm.pos.x, dz = W.geo.z(nav.arr.lat) - fdm.pos.z; return { trk: (Math.atan2(dx, -dz) * R2D + 360) % 360, leg: nav.arr.icao }; }
+    return null;
+  },
   fcu(o) { // the first officer sets what ATC assigned (not in Realistic assist)
     if (fdm.assist === 'realistic') return false; const ap = fdm.ap, parts = [];
     if (o.alt != null && !['G/S', 'FLARE', 'ROLL OUT'].includes(ap.vert)) { ap.alt = o.alt; parts.push('ALT ' + o.alt.toLocaleString('en-US')); }
@@ -1034,7 +1066,8 @@ const atcCtx = {
   rescue: () => rescueDispatch(),
   weather() { const A = atc.apt(); const temp = Math.round(({ desert: 31, tropical: 29, subtropical: 26, mediterranean: 21, temperate: 13, 'temperate-green': 12, boreal: 4 })[climateFor(A.lat, A.lon)] ?? 18) - (W.wx === 'rain' ? 3 : 0);
     return { kind: W.wx, dir: W.windFrom, kt: W.windKt, gust: W.gust > 2.5, vis: sky.weather.vis, temp, utcMin: W.tod - tzFor(A) * 60, localMin: W.tod }; },
-  traffic() { const e = fdm.euler(); return traffic.list.map(a => { if (!a.type) a.type = [['737', 'seven three seven'], ['A320', 'Airbus three twenty'], ['E175', 'Embraer one seventy five'], ['787', 'seven eight seven'], ['A350', 'Airbus three fifty']][(Math.random() * 5) | 0]; const dx = a.x - fdm.pos.x, dz = a.z - fdm.pos.z; const brg = Math.atan2(dx, -dz) * R2D; let rel = ((brg - e.hdg) % 360 + 360) % 360; a.clock = String(Math.round(rel / 30) || 12); a.distNm = Math.hypot(dx, dz) / NM; a.dAltFt = (a.y - fdm.pos.y) / FT; a.vs = a.phase && a.phase !== 'air' ? 0 : a.kind === 'arr' ? -700 : a.h > 1 ? 1800 : 0; return a; }); },
+  // [Traffic density] enroute overflights (kind 'enr') report vs 0 — they cruise level; the h>1 climb guess below is for departures only.
+  traffic() { const e = fdm.euler(); return traffic.list.map(a => { if (!a.type) a.type = [['737', 'seven three seven'], ['A320', 'Airbus three twenty'], ['E175', 'Embraer one seventy five'], ['787', 'seven eight seven'], ['A350', 'Airbus three fifty']][(Math.random() * 5) | 0]; const dx = a.x - fdm.pos.x, dz = a.z - fdm.pos.z; const brg = Math.atan2(dx, -dz) * R2D; let rel = ((brg - e.hdg) % 360 + 360) % 360; a.clock = String(Math.round(rel / 30) || 12); a.distNm = Math.hypot(dx, dz) / NM; a.dAltFt = (a.y - fdm.pos.y) / FT; a.vs = a.phase && a.phase !== 'air' ? 0 : a.kind === 'arr' ? -700 : a.kind === 'enr' ? 0 : a.h > 1 ? 1800 : 0; return a; }); },
   arrEnd() { if (W.ils && W.ils.apt === atc.arr) return W.ils.end; return activeRunwayEnd({ geom: airportGeometry(atc.arr) }) || airportGeometry(atc.arr).ends[0]; },
   runwayBusy(apt, E) {
     // [Playtest fixes Nov 14] (P1) ONE occupancy model, shared with traffic
@@ -1449,7 +1482,7 @@ function nextStep() {
     if (W.parkedAt) return { label: 'Stand up and walk out', run: () => enterFoot('arr') };
     { const fa = fails.nextAction(); if (fa) return fa; }
     if (gs < 3 && fdm.td && !W.evac && (fdm.belly || sys.fire[0].on || sys.fire[1].on || (atc.flags.emer && fails.emergency === 'mayday'))) return { label: 'Evacuate the aircraft', run: evacuate };
-    if (W.damage) return null; // [Hard landings] no gate/taxi/start steps for a damaged jet — the ECAM/evac steps above are its whole world now
+    if (W.damage && W.damage.tier >= 2) return null; // [Hard landings] no gate/taxi/start steps for a WRECKED jet — the ECAM/evac steps above are its whole world now · [Leeway Nov 29] a tier 1 bent-gear jet keeps its steps: limping to a gate IS its world
     if (W.autoStart) return { label: (AUTOSTART[Math.min(W.autoStart.i, AUTOSTART.length - 1)][0]) + '…', run: null };
     if (atcStep && ['rb', 'ho', 'clr'].includes(o.id)) return atcStep;
     { const bs = W.boarding; if (bs && bs.phase === 'pending') return { label: 'Begin boarding', run: () => { if (!beginBoarding() && !cleanDone()) toast(cleanWaitMsg(), 4500); } }; if (bs && bs.phase === 'boarding') return { label: 'Finish boarding now', run: () => finishBoardingNow() }; } // [Real turnaround] a refused start says why, here too
@@ -1888,7 +1921,7 @@ function renderFrame(dt) {
   aircraft.userData.lights = lights; // shared light-state interface for the aircraft model
   const sp = Math.hypot(fdm.vel.x, fdm.vel.z);
   animateAircraft(aircraft, { flapPos: fdm.flapPos, slatPos: fdm.slatPos, ailR: -fdm.da, ailL: fdm.da, spoilerRollR: Math.max(0, fdm.da / (25 * D2R) - 0.3), spoilerRollL: Math.max(0, -fdm.da / (25 * D2R) - 0.3), speedbrake: Math.max(fdm.speedbrake * 0.6, fdm.groundSpoilers),
-    elevator: fdm.de, rudder: fdm.dr, gearPos: fdm.gearPos, steer: fdm.steer, groundSpeed: sp, onGround: fdm.onGround, n1: fdm.n1, reverser: fdm.reverser, lights }, dt * W.timeAccel, W.simTime, night);
+    elevator: fdm.de, rudder: fdm.dr, gearPos: fdm.gearDamage >= 2 ? 0 : fdm.gearPos, steer: fdm.steer, groundSpeed: sp, onGround: fdm.onGround, n1: fdm.n1, reverser: fdm.reverser, lights }, dt * W.timeAccel, W.simTime, night); // [Gear-off slide] torn gear renders GONE: hinges fold away + hide, nose doors close
   updateCamera(dt);
   if (!W.onFoot) { hood.update(camera.position, 1); roads.update(W.paused ? 0 : Math.min(dt, 0.1), camera.position); }
   if (!FLY_ANYWHERE && !W.onFoot && W.started && city.at) { // the far ring of tall buildings follows the camera (time-sliced rebuild)
@@ -2147,13 +2180,13 @@ function updateParkPrompt() {
   const el = $('#parkPrompt'); let txt = '';
   const gs = Math.hypot(fdm.vel.x, fdm.vel.z) / KT;
   if (W.parkedAt && !W.onFoot) txt = 'Enter  Stand up and walk out with the passengers';
-  else if (fdm.onGround && gs < 4 && !W.push && W.mode !== 'challenge' && fdm.td && !W.damage) { const st = nearestFreeStand(120); if (st) txt = st.remote ? 'Enter  Park on the apron and shut down' : 'Enter  Park at gate ' + (st.gateName || '') + ' and shut down'; } // [Charter apron] the remote stand is not a gate · [Hard landings] a damaged jet is never offered a gate
+  else if (fdm.onGround && gs < 4 && !W.push && W.mode !== 'challenge' && fdm.td && (!W.damage || W.damage.tier === 1)) { const st = nearestFreeStand(120); if (st) txt = st.remote ? 'Enter  Park on the apron and shut down' : 'Enter  Park at gate ' + (st.gateName || '') + ' and shut down'; } // [Charter apron] the remote stand is not a gate · [Hard landings] a WRECKED jet is never offered a gate · [Leeway Nov 29] a tier 1 bent-gear jet is — the gate is where her trip ends
   if (el.textContent !== txt) el.textContent = txt; el.hidden = !txt;
 }
 function parkPromptAction() {
   if (keys.ShiftLeft || keys.ShiftRight) { if (W.taxiR && W.taxiR.pts && fdm.onGround) { W.autoTaxi = { pts: W.taxiR.pts.slice(1), i: 0, speed: 9 }; if (taxiLine) taxiLine.visible = true; toast('Auto-taxi engaged'); } return; }
   if (W.parkedAt && !W.onFoot) { enterFoot('arr'); return; }
-  const gs = Math.hypot(fdm.vel.x, fdm.vel.z) / KT; if (fdm.onGround && gs < 4 && fdm.td && !W.damage) { const st = nearestFreeStand(120); if (st) parkAtGate(st); }
+  const gs = Math.hypot(fdm.vel.x, fdm.vel.z) / KT; if (fdm.onGround && gs < 4 && fdm.td && (!W.damage || W.damage.tier === 1)) { const st = nearestFreeStand(120); if (st) parkAtGate(st); }
 }
 
 // ---------------------------------------------------------------- UI
@@ -2177,8 +2210,8 @@ function updateUI() {
   const btn = (b, on) => { const el = $(`.fcub[data-b=${b}]`); if (el.getAttribute('aria-pressed') !== String(on)) el.setAttribute('aria-pressed', on); };
   btn('ap', ap.on); btn('athr', ap.athr); btn('hdgm', ap.on && ap.lat === 'HDG'); btn('nav', ap.on && ap.lat === 'NAV'); btn('loc', ap.lat === 'LOC' || ap.locArmed); btn('appr', !!(ap.appr && (ap.gsArmed || ap.vert === 'G/S' || ap.vert === 'FLARE')));
   $('#sThr').style.height = Math.round(f.tl * 100) + '%'; $('#sN1').textContent = f.n1[0].toFixed(0) + (f.reverser > 0.5 ? ' R' : '');
-  $('#sFlap').textContent = FLAPS[f.flapIdx].name; $('#sGear').textContent = f.gearPos > 0.99 ? 'DOWN' : f.gearPos < 0.01 ? 'UP' : 'TRANS';
-  $('#sGear').style.color = f.gearPos > 0.99 ? 'var(--green)' : f.gearPos < 0.01 ? 'var(--ink)' : 'var(--amber)';
+  $('#sFlap').textContent = FLAPS[f.flapIdx].name; $('#sGear').textContent = f.gearDamage >= 2 ? 'GONE' : f.gearPos > 0.99 ? 'DOWN' : f.gearPos < 0.01 ? 'UP' : 'TRANS'; // [Gear-off slide] torn gear reads GONE
+  $('#sGear').style.color = f.gearDamage >= 2 ? 'var(--red)' : f.gearPos > 0.99 ? 'var(--green)' : f.gearPos < 0.01 ? 'var(--ink)' : 'var(--amber)';
   $('#sBrk').textContent = f.parkBrake ? 'PARK' : f.autobrake ? 'AUTO' : f.brake > 0.05 ? Math.round(f.brake * 100) + '%' : 'OFF'; $('#sBrk').style.color = f.parkBrake ? 'var(--amber)' : 'var(--ink)';
   $('#sTrim').textContent = (f.law === 'direct' ? f.trim : (f.trimDisp || 0)).toFixed(1);
   const A = W.primary?.apt || W.apt; const ll = W.geo.toLatLon(f.pos.x, f.pos.z);

@@ -12,9 +12,16 @@ import * as THREE from 'three';
 import { parkedAirlinerGeometry } from './airport.js';
 import { trafficAirliner, TRAFFIC_LIVERIES, pickTrafficVariant, trafficGlassMaterial, trafficFinMaterial, trafficTitlesMaterial, VARIANT_KZ } from './ac-traffic.js';
 import { atmos } from './sky.js';
-import { KT, D2R } from './data.js';
+import { KT, D2R, NM, FT } from './data.js';
 
 const GROUND_PHASES = ['taxiin', 'parked', 'push', 'pushpause', 'taxiout'];
+// [Playtest fix · traffic density] the enroute pool: overflights that keep the sky
+// around the PLAYER populated (the focus-airport lifecycle below only ever gives
+// him ~2 aircraft, all at his own field, so proximity chat on AIR 123.450 never
+// had anyone in hail range). Conservative caps for modest hardware: at most
+// ENR_TARGET overflights aloft near him, never more than ENR_CAP traffic objects
+// in total, spawns on a 42-58 NM ring, gone by 75 NM.
+const ENR_TARGET = 5, ENR_CAP = 12, ENR_OUT2 = (75 * NM) * (75 * NM);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const wrapPi = a => { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; };
 // [Playtest fixes Nov 14] (P2) path helpers for mover deconfliction: distance
@@ -27,7 +34,7 @@ const pathGap = (p1, p2) => { const a = resample(p1, 7), b = resample(p2, 7); le
 
 export class Traffic {
   constructor(scene) {
-    this.scene = scene; this.list = []; this.timer = 25; this.enabled = true; this.ends = []; this.apt = null; this.seq = 0; // [Playtest fixes Nov 14] spawn order = ground right-of-way priority
+    this.scene = scene; this.list = []; this.timer = 25; this.enrT = 8; this.enabled = true; this.ends = []; this.apt = null; this.seq = 0; // [Playtest fixes Nov 14] spawn order = ground right-of-way priority
     this.gnd = null; this.featured = false; this.cls = 'air'; this.playerPos = null;
     // per-variant geometry sets with fictional liveries (ac-traffic.js); the simple parked
     // geometry stays as the fallback if the detailed build ever throws
@@ -37,7 +44,7 @@ export class Traffic {
     this.glassMat = trafficGlassMaterial();
   }
   setup(apt, aptPos, ends, active, built) {
-    this.clear(); this.apt = apt; this.aptPos = aptPos; this.ends = ends; this.active = active; this.timer = 20;
+    this.clear(); this.apt = apt; this.aptPos = aptPos; this.ends = ends; this.active = active; this.timer = 20; this.enrT = 6;
     this.gnd = built && built.b ? built.b : null; this.featured = !!(apt && apt.featured);
     // [Every airport] ground class from the build itself; a build without class
     // info (defensive) falls back to the pre-pass rule (featured = full).
@@ -92,6 +99,22 @@ export class Traffic {
     else { a.s = 40; a.v = 0; a.h = 0; a.hold = 12; a.s0 = start.clone().sub(thr).dot(dir) + 40; a.s = a.s0; }
     this.list.push(a);
   }
+  spawnEnroute(player) { // [Traffic density] one overflight: born on a 42-58 NM ring around the
+    // player, aimed at a point laterally offset from him (triangular ±16 NM, so most tracks
+    // cross hail country), straight and level at jet speed, altitude in his neighbourhood.
+    if (!player) return;
+    const liv = (Math.random() * TRAFFIC_LIVERIES.length) | 0, varn = pickTrafficVariant(Math.random());
+    const a = { kind: 'enr', enr: true, obj: this.make(liv, varn), t: 0, s: 0, v: (250 + Math.random() * 200) * KT, h: 0, pitch: 0, done: false, phase: 'air', seq: this.seq++ };
+    const ang = Math.random() * Math.PI * 2, ring = (42 + Math.random() * 16) * NM;
+    a.x = player.x + Math.sin(ang) * ring; a.z = player.z - Math.cos(ang) * ring;
+    const off = (Math.random() + Math.random() - 1) * 16 * NM;
+    const tx = player.x + Math.cos(ang) * off, tz = player.z + Math.sin(ang) * off;
+    a.gHdg = Math.atan2(tx - a.x, -(tz - a.z));
+    a.y = Math.max(6000, Math.min(41000, player.y / FT + (Math.random() * 7000 - 3500))) * FT;
+    a.h = a.y - (this.aptPos ? this.aptPos.y : 0);
+    a.obj.position.set(a.x, a.y, a.z); a.obj.rotation.set(0, 0, 0); a.obj.rotateY(-a.gHdg);
+    this.list.push(a);
+  }
   // ------------------------------------------------------------ ground ops
   netFor() {
     if (!this.gnd) return null;
@@ -116,7 +139,7 @@ export class Traffic {
     if (!this.apt || !this.active || !E) return { busy: false };
     if (!(E === this.active || E === this.active.other || this.active === E.other ||
       (E.ident && this.active.ident && (E.ident === this.active.ident || (this.active.other && E.ident === this.active.other.ident))))) return { busy: false }; // traffic only ever uses the active runway (ident fallback: the caller's end may come from another geometry instance of the same strip)
-    for (const a of this.list) { if (a.done) continue;
+    for (const a of this.list) { if (a.done || a.enr) continue; // [Traffic density] an overflight is never runway traffic, whatever its height over the field
       if ((a.h || 0) < 120 && this.onStrip(E, a.x, a.z)) return { busy: true, a, why: a.kind === 'arr' ? 'traffic landing' : (a.phase && a.phase !== 'air') ? 'traffic on the runway' : 'traffic departing' };
       if (a.kind === 'arr' && (!a.phase || a.phase === 'air') && !a.ga && a.s > -7000 && a.s < 60) return { busy: true, a, why: a.s < -400 ? `traffic ${Math.max(1, Math.round(-a.s / 1852))} mile final` : 'traffic landing' };
       if (a.kind === 'dep' && (!a.phase || a.phase === 'air') && (a.hold > 0 || a.h < 250) && a.s < E.length + 400) return { busy: true, a, why: 'traffic departing' };
@@ -378,10 +401,11 @@ export class Traffic {
     this.playerPos = player;
     this.timer -= dt;
     if (this.timer < 0) {
-      const air = this.list.filter(a => !a.phase || a.phase === 'air');
+      const air = this.list.filter(a => !a.enr && (!a.phase || a.phase === 'air')); // [Traffic density] the focus-airport rhythm counts its own aircraft only — the enroute pool must not starve or flood it
+      const focusN = this.list.reduce((n, a) => n + (a.enr ? 0 : 1), 0);
       if (this.groundOK()) {
         this.timer = 50 + Math.random() * 40;
-        if (air.length < 2 && this.list.length < 6) {
+        if (air.length < 2 && focusN < 6) {
           const ready = this.list.find(a => a.phase === 'parked' && a.dwell <= 0);
           const depBusy = this.list.some(a => a.phase === 'taxiout' || a.phase === 'push' || a.phase === 'pushpause');
           if (ready && !depBusy && this.groundMovers() < 3) this.startDeparture(ready);
@@ -390,18 +414,33 @@ export class Traffic {
         }
       } else {
         this.timer = 70 + Math.random() * 50;
-        if (this.list.length < 2) this.spawn(Math.random() < 0.5 ? 'arr' : 'dep', player);
+        if (focusN < 2) this.spawn(Math.random() < 0.5 ? 'arr' : 'dep', player);
       }
     }
+    // [Traffic density] enroute pool top-up: one new overflight every ~6 s until the
+    // neighbourhood holds ENR_TARGET, hard-capped by ENR_CAP total traffic objects.
+    // Also seed a fresh one when every live overflight has drifted beyond 45 NM —
+    // otherwise the first wave leaves a long dry spell inside hail range before
+    // any of it reaches the 75 NM despawn line.
+    this.enrT -= dt;
+    if (this.enrT <= 0) { this.enrT = 6; let enr = 0, near2 = Infinity;
+      if (player) for (const a of this.list) if (a.enr) { enr++; const dx = a.x - player.x, dz = a.z - player.z, d2 = dx * dx + dz * dz; if (d2 < near2) near2 = d2; }
+      if (player && (enr < ENR_TARGET || near2 > (45 * NM) * (45 * NM)) && this.list.length < ENR_CAP) this.spawnEnroute(player); }
     for (const a of this.list) {
       a.t += dt;
-      if (a.phase && a.phase !== 'air') { this.updateGround(a, dt, player); }
+      if (a.enr) { // overflight: straight and level; out of the neighbourhood, out of the world
+        a.x += Math.sin(a.gHdg) * a.v * dt; a.z += -Math.cos(a.gHdg) * a.v * dt;
+        a.h = a.y - (this.aptPos ? this.aptPos.y : 0);
+        const dxp = a.x - player.x, dzp = a.z - player.z; if (dxp * dxp + dzp * dzp > ENR_OUT2) a.done = true;
+        a.obj.position.set(a.x, a.y, a.z); a.obj.rotation.set(0, 0, 0); a.obj.rotateY(-a.gHdg);
+      }
+      else if (a.phase && a.phase !== 'air') { this.updateGround(a, dt, player); }
       else if (a.kind === 'arr') {
         // [Playtest fixes Nov 14] (P1) never land on an occupied runway: on short
         // final, if the strip is physically in use (the captain on it, or any
         // other mover on it), go around, climb away and leave.
         if (!a.ga && a.s > -4200 && a.s < -40) {
-          const stripBusy = this.playerOnRunway(player) || this.list.some(o => o !== a && !o.done && (o.h || 0) < 120 && this.onStrip(this.active, o.x, o.z));
+          const stripBusy = this.playerOnRunway(player) || this.list.some(o => o !== a && !o.done && !o.enr && (o.h || 0) < 120 && this.onStrip(this.active, o.x, o.z));
           if (stripBusy) a.ga = true;
         }
         if (a.ga) { a.v += (150 * KT - a.v) * dt * 0.3; a.s += a.v * dt; a.h += dt * 10.5; a.pitch += (8 - a.pitch) * dt; if (a.h > 1100 || a.s > 12000) a.done = true; }
@@ -432,7 +471,7 @@ export class Traffic {
           if (a.h > 1200 || a.s > 18000) a.done = true;
         }
       }
-      if (!a.phase || a.phase === 'air') {
+      if (!a.enr && (!a.phase || a.phase === 'air')) { // [Traffic density] enroute aircraft position themselves in their own branch above — they have no runway frame
         const p = (a._p || (a._p = new THREE.Vector3())).copy(a.thr).addScaledVector(a.dir, a.s); p.y = a.thr.y + a.h + 3.6; // [Perf] per-plane scratch, was a clone + a 6x3 array literal per plane per frame
         a.obj.position.copy(p);
         const hdg = Math.atan2(a.dir.x, -a.dir.z);
