@@ -8,11 +8,12 @@ import { buildTerminal, buildBridge, buildCabin, boardRows, CABIN, WalkMap } fro
 import { rng } from './terrain.js';
 import { SHORT } from './atc.js';
 import { People } from './people.js';
+import * as CityWalk from './citywalk.js';
 import { stairFrame } from './stairsbus.js'; // [Charter apron] the captain's stair slope shares the stair truck's geometry
 
 const EYE = 1.62, TAU = Math.PI * 2;
 // per walk-zone tag: [max boom (m), camera height cap above that floor (m), shoulder offset (m)]
-const ZCAM = { hall: [6, 3.35, 0.42], gatedoor: [2.0, 2.25, 0.24], bridge: [2.3, 2.1, 0.26], entry: [1.6, 1.84, 0.18], door: [1.3, 1.84, 0.12], aisle: [1.3, 1.82, 0.06], apron: [5, 3.4, 0.35] };
+const ZCAM = { hall: [6, 3.35, 0.42], gatedoor: [2.0, 2.25, 0.24], bridge: [2.3, 2.1, 0.26], entry: [1.6, 1.84, 0.18], door: [1.3, 1.84, 0.12], aisle: [1.3, 1.82, 0.06], apron: [5, 3.4, 0.35], city: [6, 3.4, 0.35] };
 // [Crew conversations] the bridge rotunda's service stair down to the apron: treads on a
 // sloped stringer with handrails, built in a local frame (origin at the top, +z running
 // down-slope toward the apron). Pure dressing for the walk zone added in build().
@@ -146,6 +147,11 @@ export class OnFoot {
     this.storyFig = null; this.storyName = ''; this.storyMet = false; // [Stories era] set by Stories.arm() via main.js
     this.charterFig = null; this.charterName = ''; this.charterMet = false; // [Private charter] set by Charter.arm() via main.js
     this._ckAt = 0; this._alarmAt = -9; this._plz = null; this._destName = destName;
+    // [Walkable cities] a walkable downtown district at featured airports: zones +
+    // building blocks join this session's walk map, the district group joins the
+    // scene. Pure pleasure — a district that cannot be built changes nothing here.
+    this.cityInfo = null; this.cityPrompt = null;
+    if (o.world) { try { this.cityInfo = CityWalk.buildDistrict(this, o.world, o); } catch (e) { console.warn('citywalk district failed', e); this.cityInfo = null; } }
     return this;
   }
   // [Charter apron] the charter on-foot session: NO terminal, NO jet bridge — the
@@ -215,6 +221,9 @@ export class OnFoot {
     if (this.av) { const q = this.av.p[0]; q.mode = 'stand'; }
   }
   dispose() {
+    // [Walkable cities] the district group carries its own cloned kit geometries + sign materials
+    if (this.cityGroup) { this.scene.remove(this.cityGroup); this.cityGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; for (const m of ms) { if (m.map) m.map.dispose(); if (m.emissiveMap && m.emissiveMap !== m.map) m.emissiveMap.dispose(); m.dispose(); } } }); this.cityGroup = null; }
+    this.cityInfo = null; this.cityPrompt = null;
     if (this.apronMesh) { this.scene.remove(this.apronMesh); this.apronMesh.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); this.apronMesh = null; }
     if (!this.parts) return; const { term, bridge, cabin } = this.parts;
     if (term) { this.scene.remove(term.group); term.dispose(); } // [Charter apron] an apron session has no terminal or bridge to remove
@@ -358,6 +367,10 @@ export class OnFoot {
     // prompt, computed by walkaround.js in the main loop, wins while it is set — the
     // gated inspection must stay visible even where a crew member works the same spot.
     if (this.walkPrompt) this.prompt = this.walkPrompt;
+    // [Walkable cities] standing at a shuttle stop (hall landside or the downtown
+    // corner): the ride prompt, computed by citywalk.js in the main loop. The stops
+    // sit clear of every other prompt spot, so this never masks a gated task.
+    if (this.cityPrompt) this.prompt = this.cityPrompt;
   }
   interactFlow() { // E pressed on foot: run the terminal flow when it applies; true = the press was used
     const tf = this.o.mode === 'dep' && this.parts && this.parts.term ? this.parts.term.flow : null; if (!tf || this.auto) return false;

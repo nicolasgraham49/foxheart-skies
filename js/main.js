@@ -37,6 +37,7 @@ import * as CrewTalk from './crewtalk.js';
 import * as Charter from './charter.js';
 import * as Walkaround from './walkaround.js';
 import * as StairsBus from './stairsbus.js'; // [Stairs + bus] PJ-1 charter ops: stair truck + apron bus, no jet bridge
+import * as CityWalk from './citywalk.js';
 import { GFX, setMsaaActive } from './gfx.js';
 import { PeopleHD } from './ppl-core.js';
 import { ServicePanel } from './env-svcpanel.js';
@@ -714,11 +715,12 @@ function autoTaxiStep(dt) {
 function enterFoot(mode) {
   const b = W.standB || W.primary; const st = mode === 'arr' ? W.parkedAt : W.stand; if (!b || !st) return;
   aircraft.position.copy(fdm.pos); aircraft.quaternion.copy(fdm.q); aircraft.updateMatrixWorld(true);
-  disposeFlightCabin(); if (!foot.parts) foot.build({ mode, apt: b.apt, b, stand: st, dest: mode === 'dep' ? W.dest : W.cfg.apt, featured: featured(), stairsBus: mode === 'dep' && !!W.charter, apron: !!W.charter }); // [Stairs + bus] the flag rides the existing opts — [Charter apron] a charter session builds the apron build (no terminal, no world district)
+  disposeFlightCabin(); if (!foot.parts) foot.build({ mode, apt: b.apt, b, stand: st, dest: mode === 'dep' ? W.dest : W.cfg.apt, featured: featured(), stairsBus: mode === 'dep' && !!W.charter, apron: !!W.charter, world: W.charter ? null : { geo: W.geo, terrain, cityGroup: city.group, hood, camera } }); // [Stairs + bus] the flag rides the existing opts — [Charter apron] a charter session builds the apron build (no terminal, no world district)
   foot.enter(mode === 'dep' ? (W.charter ? 'apron' : 'hall') : 'cockpit'); foot.hideInteriors(true); W.onFoot = true; W.footMode = mode; // [Charter apron] the captain steps out beside the jet
   $('#flight').hidden = true; $('#foot').hidden = false; $('#radio').hidden = true; setView('cockpit');
   if (mode === 'dep') { if (W.charter) Charter.armApron(foot, Charter.byId(W.charter.id), scene); else Stories.arm(foot); } // [Stories era] one of the 121 waiting in the lounge has a story today — [Charter apron] on a charter flight the encounter waits at the stairs, not in a lounge
   if (mode === 'dep' && W.cfg && (W.cfg.start === 'terminal' || W.charter)) Walkaround.arm(foot); // [Walk-around preflight] terminal departures: the captain walks the jet before boarding (gate starts never arm — unchanged) — [Charter apron] and every charter departure, out on the apron
+  CityWalk.arm(foot); // [Walkable cities] the downtown shuttle arms on any on-foot session whose build produced a district (dep + arr, featured airports)
   foot.onEvent = ev => {
     if (ev === 'checkedin') captainSignedIn(); // [Nothing starts until sign-in] the crew sign-in is the flight's true start
     if (ev === 'boarding') { const was = W.boarding && W.boarding.phase; if (!beginBoarding()) toast(was === 'pending' && Walkaround.pending() ? 'Boarding waits on your walk-around, Captain — finish it out on the apron, or release boarding at the aircraft door.' : was === 'pending' && !cleanDone() ? cleanWaitMsg() : 'Boarding has started. Passengers are taking their seats.', 4000); } // [Real turnaround] a refused start says WHY — walk-around first, then cleaning
@@ -910,7 +912,7 @@ function parkAtGate(st) {
   // fake terminal lifecycle. 'full' fields with an airliner keep the gate
   // path exactly as before.
   const apronArr = !!W.charter || !!st.remote || (b.b.ground && b.b.ground.cls !== 'full');
-  foot.build({ mode: 'arr', apt: b.apt, b, stand: st, dest: W.cfg.apt, featured: featured(), apron: apronArr }); foot.hideInteriors(false); // [Charter apron] a charter arrival builds the apron session — the captain steps off onto the apron
+  foot.build({ mode: 'arr', apt: b.apt, b, stand: st, dest: W.cfg.apt, featured: featured(), apron: apronArr, world: apronArr ? null : { geo: W.geo, terrain, cityGroup: city.group, hood, camera } }); foot.hideInteriors(false); // [Charter apron] a charter arrival builds the apron session — the captain steps off onto the apron
   crew.atStand(aircraft, ground, true);
   crew.turn.holdCleaners(); // [Real turnaround] the arrival cleaners hold back until deplaning completes — nobody cleans around passengers still leaving (the turnaround releases them itself if the captain never steps out)
   if (apronArr) StairsBus.setupArrival(scene, aircraft, ground(aircraft.position.x, aircraft.position.z).h, W.charter ? W.charter.n : (TYPE.cabin.pax || 0)); else st.jb?.userData?.setDocked?.(true); // [Stairs + bus] an apron arrival gets the stairs + bus, not the bridge
@@ -2053,6 +2055,7 @@ function renderRest(dt, night) {
   Charter.frame(dt * (W.timeAccel || 1), { phase: W.cabPhase, onGround: fdm.onGround, toast, foot, onFoot: W.onFoot, leadPos: () => StairsBus.leadPos(), leadWaiting: () => StairsBus.leadWaiting() }); // [Private charter] client marker bob + the one cruise beat (inert unless a charter is armed) — [Charter apron] env extended: the apron encounter rides the lead client's wait at the stairs
   Walkaround.frame(dt * (W.timeAccel || 1), { foot, onFoot: W.onFoot, signedIn: W.signedIn, toast }); // [Walk-around preflight] checkpoint prompts + markers on the apron (inert unless a terminal departure armed it)
   StairsBus.frame(W.paused ? 0 : dt * (W.timeAccel || 1), { camera, exposure: sky.exposure, simTime: W.simTime, admitNext: () => { const c = cabinObj(); return c ? c.admitNext() : false; }, entered: () => { const c = cabinObj(); return c ? c.boardingInfo().entered : 0; }, outCount: () => { const c = cabinObj(); return c ? c.boarders.reduce((n, p) => n + (p.state === 'gone' ? 1 : 0), 0) : 0; }, loungeDown: () => { const f = foot.parts && foot.parts.term && foot.parts.term.flightPax; return f ? f.reduce((n, p) => n + (p.bp && p.bp.state === 'gone' ? 1 : 0), 0) : 0; } }); // [Stairs + bus] bus routes, stair climbs, deplane mirror (inert unless a charter flight set it up)
+  CityWalk.frame(dt * (W.timeAccel || 1), { foot, onFoot: W.onFoot, toast }); // [Walkable cities] shuttle prompts + ride fade + street life (inert unless a district armed)
   CrewTalk.frame(dt * (W.timeAccel || 1), { crew, foot, onFoot: W.onFoot, hold: !W.signedIn }); // [Crew conversations] talk prompt on the apron + the pushback interphone beats; [Nothing starts until sign-in] hold: the interphone beats wait for the captain (on-foot crew talk is not held)
   if (!W.menuMode && (rescue.g.visible || fdm.scrape > 0 || rescue.evac || sys.fire[0].on || sys.fire[1].on || rescue.sparks.live || rescue.smoke.live || rescue.flames.live || (W.damage && W.damage.smoke))) rescue.update(dt, aircraft, { scrape: fdm.scrape, fire: [sys.fire[0].on, sys.fire[1].on], ground, foamOn: W.foam, smoulder: (!!fdm.belly && W.simTime - W.bellyT < 120) || !!W.damage }); // [Hard landings] damage smoke rides the rescue emitters
   if (!W.menuMode && !W.onFoot) { updateUI(); updateParkPrompt(); }
@@ -2180,6 +2183,7 @@ function footInteract() {
   if (Charter.tryMeet(foot)) { StairsBus.meetLead(); return; } // [Private charter] meeting your client uses E next (never armed on the same flight as a story) — [Charter apron] a hello at the stairs also releases the lead client to climb (a no-op on the retired lounge path)
   if (Walkaround.tryInspect(foot)) { CrewTalk.closeTalk(); return; } // [Walk-around preflight] a checkpoint in range outranks a chat — the headset operator stands AT the nose gear, and the gated inspection must always be reachable; a used press also dismisses any open talk card so the two cards never stack
   if (CrewTalk.tryTalk(foot)) return; // [Crew conversations] talking to a ground crew member uses E next
+  if (CityWalk.tryRide(foot)) return; // [Walkable cities] the city shuttle ride uses E at a stop (hall landside / downtown corner)
   if (W.footMode === 'dep' && foot.pos.distanceTo(foot.seat) < 1.3) takeSeat();
   else if (W.footMode === 'arr' && foot.pos.distanceTo(foot.exitPos) < 6.5) finishTrip();
 }
@@ -2686,6 +2690,7 @@ window.__sim = {
   damage: () => (W.damage ? { ...W.damage, trucks: rescue.trucks.map(t => ({ parked: t.parked, d: Math.round(t.obj.position.distanceTo(fdm.pos)) })), fireSys: [sys.fire[0].on, sys.fire[1].on], evac: !!W.evac, tripDone: W.tripDone, resultHidden: $('#result').hidden, crashed: fdm.crashed, gearDamage: fdm.gearDamage } : null), // [Hard landings] damage tier, responder staging, fire state and the no-popup verdict, for the harness
   hardLand(fpm) { // [Hard landings] harness driver: arm the NEXT touchdown's sink rate is NOT faked here — this only reports the tier a given fpm would earn; the checks fly/craft real touchdowns through fdm.td
     return hardTierFor(fpm); },
+  citywalk: () => CityWalk.state(), // [Walkable cities] district, shuttle stops, street life
   taxiLineVis: () => !!(taxiLine && taxiLine.visible), // [Playtest fixes Nov 14] test hook: is the magenta taxi route line rendering?
   footState() { return { onFoot: W.onFoot, tag: W.onFoot ? foot.zoneTag() : '', prompt: foot.prompt, boarding: !!foot.boarding, boarded: !!foot.boardingDone, pos: foot.pos.toArray().map(v => +v.toFixed(2)) }; },
   footWalk(which, sec = 90) { foot.autoWalk(which === 'out' ? foot.routeOut : foot.routeToCockpit); const n = Math.round(sec * 30); let i = 0; for (; i < n && foot.auto; i++) foot.update(1 / 30, { fwd: 0, side: 0, dyaw: 0, dpitch: 0 }, sky.exposure); return { steps: i, done: !foot.auto, tag: foot.zoneTag(), distSeat: +foot.pos.distanceTo(foot.seat).toFixed(2) }; },

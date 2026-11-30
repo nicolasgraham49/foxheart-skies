@@ -5,8 +5,8 @@ import * as THREE from 'three';
 import { ATM, ATM_GLSL, NOISE_GLSL, atmos } from './sky.js';
 import { REGIONS, climateFor } from './surroundings.js';
 import { Geo, haversine, D2R } from './data.js';
-import { HOOD, HOOD_GLSL, hoodUniformDefs, blockInfo, genTall, genSkyline, lists as hoodLists, toGrid, tallKits, B as HB } from './wld-hood.js';
-import { skylineStyle } from './wld-cities.js';
+import { HOOD, HOOD_GLSL, hoodUniformDefs, blockInfo, genTall, genSkyline, genSkylineLandmarks, lists as hoodLists, toGrid, tallKits, B as HB } from './wld-hood.js';
+import { skylineStyle, regionIdOf, landmarksFor } from './wld-cities.js';
 
 export const HILL_SCALE = 4000, MOUNT = 5000, NAPT = 8; // hand-made region hills (masks) / planet mountain belts (ridged noise × amplitude)
 const NEAR_SIZE = 48000, WIDE_SIZE = 440000;
@@ -395,14 +395,21 @@ export class City {
       // massing out to 48 km — far beyond the block ring — and replace the block towers inside
       // their discs, so a downtown reads as a skyline from approach and cruise, not a painted smear.
       const discs = [];
-      for (const c of cities) { const st = skylineStyle(c.ref); if (!st) continue; const d = Math.hypot(c.x - cx, c.z - cz); if (d > 48000) continue; discs.push({ x: c.x, z: c.z, rB: c.r, rD: Math.min(c.r * 0.62, 5200), h: c.h, st, d }); }
+      for (const c of cities) { const st = skylineStyle(c.ref); if (!st) continue; const d = Math.hypot(c.x - cx, c.z - cz); if (d > 48000) continue; discs.push({ x: c.x, z: c.z, rB: c.r, rD: Math.min(c.r * 0.62, 5200), h: c.h, st, d, ref: c.ref }); }
       discs.sort((a, b) => a.d - b.d);
       const inDisc = (x, z) => discs.some(D => { const dx = x - D.x, dz = z - D.z; return dx * dx + dz * dz < D.rD * D.rD * 0.85; });
       for (let bj = Math.floor(gv / HB) - n; bj <= Math.floor(gv / HB) + n; bj++) { yield; for (let bi = Math.floor(gu / HB) - n; bi <= Math.floor(gu / HB) + n; bi++) { const info = blockInfo(bi, bj); if (info.cls >= 3 && Math.hypot(info.x - cx, info.z - cz) < range && !inDisc(info.x, info.z)) genTall(bi, bj, info, ctx, L); } }
       if (discs.length) { const seen = new Set(); let budget = 2600; // nearest cores first; the cap keeps a multi-core world (Tokyo) inside the perf envelope
-        for (const D of discs) { yield; if (budget <= 0) break; budget -= genSkyline({ x: D.x, z: D.z, r: D.rB, h: D.h }, D.st, ctx, L, seen); } this.skyline = discs.length; }
+        // [Far-ring landmarks] each disc's real towers (wld-cities.js table), converted to the
+        // local frame and kept to the disc they belong to: their forms go into the same lists
+        // (not budget-counted — a handful per city), and genSkyline's generic towers keep off
+        // their footprints, so the cluster's silhouette is the city's own.
+        const discLM = discs.map(D => (landmarksFor(regionIdOf(D.ref)) || []).map(m => ({ ...m, x: geo.x(m.lon), z: geo.z(m.lat) })).filter(m => Math.hypot(m.x - D.x, m.z - D.z) < D.rD));
+        const avoid = []; for (const l of discLM) for (const m of l) avoid.push({ x: m.x, z: m.z, r: (m.cyl || 0.5 * Math.hypot(m.w, m.d)) + 26 });
+        let farLM = 0;
+        for (let di = 0; di < discs.length; di++) { const D = discs[di]; yield; if (discLM[di].length) farLM += genSkylineLandmarks(discLM[di], ctx, L); if (budget <= 0) break; budget -= genSkyline({ x: D.x, z: D.z, r: D.rB, h: D.h }, D.st, ctx, L, seen, avoid); } this.skyline = discs.length; this.farLandmarks = farLM; }
       this.clear(); this.count = 0; const K = tallKits(); for (const [name, geo, mat] of K) { const l = L[name]; if (!l.n) continue; const im = new THREE.InstancedMesh(geo, mat, l.n); im.instanceMatrix.array.set(l.m.subarray(0, l.n * 16)); im.instanceColor = new THREE.InstancedBufferAttribute(l.c.slice(0, l.n * 3), 3);
-        if (name === 'body') { geo.setAttribute('aStyle', new THREE.InstancedBufferAttribute(l.s.slice(0, l.n), 1)); this.count = l.n; } im.frustumCulled = false; this.group.add(im); }
+        if (name === 'body' || name === 'cyl') { geo.setAttribute('aStyle', new THREE.InstancedBufferAttribute(l.s.slice(0, l.n), 1)); if (name === 'body') this.count = l.n; } im.frustumCulled = false; this.group.add(im); }
       this._landmarks(terrain, geo, cx, cz); return; }
     for (let z = cz - range; z < cz + range && out.length < max * 1.4; z += step0) { yield; for (let x = cx - range; x < cx + range; x += step0) {
       const jx = x + (R() - 0.5) * step0 * 0.7, jz = z + (R() - 0.5) * step0 * 0.7;

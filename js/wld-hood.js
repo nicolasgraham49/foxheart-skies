@@ -92,8 +92,10 @@ export function tallOf(bi, bj, info) {
 // row from wld-cities.js (glass / wall / accent tints, hScale, density). Towers are placed on a
 // jittered grid aligned to the street grid, peak at the centre falling off with the blob, and
 // ride the same far-ring kits as genTall (no new draw calls). `seen` (optional) dedupes the
-// overlap of neighbouring cores (Tokyo's three blobs share one downtown). Returns towers placed.
-export function genSkyline(core, style, ctx, out, seen) {
+// overlap of neighbouring cores (Tokyo's three blobs share one downtown). `avoid` (optional)
+// is a list of { x, z, r } footprints generic towers must not land on — the real landmark
+// forms genSkylineLandmarks() builds there. Returns towers placed.
+export function genSkyline(core, style, ctx, out, seen, avoid) {
   const peak = core.h * (style.hScale || 1), Rd = Math.min(core.r * 0.62, 5200); // cap: a huge shallow blob (London r14) gets a downtown-sized core; genTall fills beyond it
   const [gu, gv] = toGrid(core.x, core.z);
   const spacing = Math.max(52, Math.min(Rd / 13, 300)) / Math.sqrt(style.density || 1); // spacing cap: core density must not dilute as blob size grows (London was 670 m)
@@ -106,6 +108,7 @@ export function genSkyline(core, style, ctx, out, seen) {
     if (r1 < 0.45) continue; // gaps in the massing: plazas, parks, water inlets
     const u = hu + (r2 - 0.5) * spacing * 0.5, v = hv + (r3 - 0.5) * spacing * 0.5;
     const [x, z] = toLocal(u, v);
+    if (avoid) { let bad = false; for (const a of avoid) { const dx = x - a.x, dz = z - a.z; if (dx * dx + dz * dz < a.r * a.r) { bad = true; break; } } if (bad) continue; }
     if (seen) { const key = Math.round(x / 24) + ':' + Math.round(z / 24); if (seen.has(key)) continue; seen.add(key); }
     if (ctx.blocked(x, z)) continue; const g = ctx.heightAt(x, z); if (g.water) continue;
     const t = Math.min(1, Math.hypot(x - core.x, z - core.z) / Rd);
@@ -120,6 +123,50 @@ export function genSkyline(core, style, ctx, out, seen) {
     if (h > 60) { const h1 = h * 0.55, h2 = h * 0.85; put(out.body, x, y, z, yaw, w, h1, dep, wall, kind); put(out.body, x, y + h1, z, yaw, w * 0.8, h2 - h1, dep * 0.8, wall, kind); put(out.body, x, y + h2, z, yaw, w * 0.62, h - h2, dep * 0.62, wall, kind); put(out.flat, x, y + h, z, yaw, w * 0.64, 0.8, dep * 0.64, _C.setRGB(0.45, 0.45, 0.46)); if (r2 < 0.5) put(out.gear, x, y + h + 0.6, z, yaw, w * 0.4, 4, dep * 0.4, '#ffffff'); }
     else { put(out.body, x, y, z, yaw, w, h, dep, wall, kind); put(out.flat, x, y + h, z, yaw, w + 0.4, 0.7, dep + 0.4, _C.setRGB(0.42, 0.42, 0.43)); }
     placed++;
+  }
+  return placed;
+}
+// ---- far-ring landmark forms (City realism): a featured city's real towers
+// (wld-cities.js SKYLINE_LANDMARKS, converted to the local frame by terrain.js)
+// built into the same far-ring lists genSkyline fills, so the approach
+// silhouette carries the city's actual shapes — a limestone cylinder, a
+// pyramid-capped tower, a green-crowned tallest — instead of jittered boxes.
+// Forms mirror the walk district's landmark build (citywalk.js) at ring
+// fidelity: tiered body stacks on the grid yaw, the hip kit for crowns, tiers
+// rotated 45 degrees for pyramid tops, the cyl kit for round towers. The walk
+// district retires these instances when it builds its own detailed landmarks
+// at the same coordinates (citywalk.js step 3b) — the two never stand at once.
+// Returns towers placed (stacked tiers count as one tower).
+export function genSkylineLandmarks(lms, ctx, out) {
+  if (!lms || !lms.length) return 0;
+  const yaw = Math.atan2(HOOD.s, HOOD.c), yaw45 = yaw + Math.PI / 4;
+  let placed = 0;
+  for (const m of lms) {
+    // Sourced ground truth outranks the procedural placement rules — neither
+    // ctx.blocked (the low-rise street-block rule: a real tower IS its block's
+    // building) nor the water flag vetoes a landmark. The coarse water mask
+    // mislabels real downtown land (Tampa: the One Tampa City Center and
+    // Truist Place blocks sample as water at h −0.2, while the sourced map —
+    // and the walk district, which places these unconditionally — put dry
+    // streets there). The tower still stands on the mask's own height, so it
+    // sits in the terrain exactly as rendered.
+    const g = ctx.heightAt(m.x, m.z);
+    const y = g.h - 0.5, col = _C.setRGB(m.col[0], m.col[1], m.col[2]).clone(), st = m.st || 3;
+    if (m.cyl) { // round tower (Rivergate): the can on the cyl kit, its low cube annex as a body
+      put(out.cyl, m.x, y, m.z, 0, m.cyl * 2, m.h, m.cyl * 2, col, st); placed++;
+      const ax = m.x - m.cyl - 15, az = m.z + 8, ga = ctx.heightAt(ax, az);
+      put(out.body, ax, ga.h - 0.5, az, yaw, 26, 9, 26, _C.setRGB(0.78, 0.72, 0.60).clone(), 3);
+      continue;
+    }
+    if (m.tiers) {
+      const h1 = m.h * 0.55, hTop = m.crown ? m.h - 11 : m.h * 0.85;
+      put(out.body, m.x, y, m.z, yaw, m.w, h1, m.d, col, st);
+      put(out.body, m.x, y + h1, m.z, yaw, m.w * 0.8, hTop - h1, m.d * 0.8, col, st);
+      if (m.pyramid) { put(out.body, m.x, y + hTop, m.z, yaw45, m.w * 0.62, m.h * 0.93 - hTop, m.d * 0.62, col, st); put(out.body, m.x, y + m.h * 0.93, m.z, yaw45, m.w * 0.4, m.h * 0.07, m.d * 0.4, col, st); put(out.flat, m.x, y + m.h, m.z, yaw, m.w * 0.42, 0.8, m.d * 0.42, _C.setRGB(0.45, 0.45, 0.46)); }
+      else if (m.crown) { const cc = m.crownCol || [0.15, 0.30, 0.22]; put(out.hip, m.x, y + hTop, m.z, yaw, m.w * 0.66, 11, m.d * 0.66, _C.setRGB(cc[0], cc[1], cc[2]).clone()); }
+      else { put(out.body, m.x, y + hTop, m.z, yaw, m.w * 0.62, m.h - hTop, m.d * 0.62, col, st); put(out.flat, m.x, y + m.h, m.z, yaw, m.w * 0.64, 0.8, m.d * 0.64, _C.setRGB(0.45, 0.45, 0.46)); }
+      placed++;
+    } else { put(out.body, m.x, y, m.z, yaw, m.w, m.h, m.d, col, st); put(out.flat, m.x, y + m.h, m.z, yaw, m.w + 0.4, 0.7, m.d + 0.4, _C.setRGB(0.42, 0.42, 0.43)); placed++; }
   }
   return placed;
 }
@@ -309,6 +356,7 @@ let KITS = null;
 function kits() {
   if (KITS) return KITS;
   const box = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+  const cyl = new THREE.CylinderGeometry(0.5, 0.5, 1, 20, 1).translate(0, 0.5, 0); // far-ring landmark kit: round towers (Rivergate) — unit diameter / height, base at y 0
   const tree = merge([colored(new THREE.CylinderGeometry(0.06, 0.09, 0.45, 4, 1, true).translate(0, 0.22, 0), '#5a4330'), colored(new THREE.IcosahedronGeometry(0.45, 0).scale(1, 0.82, 1).translate(0, 0.68, 0), '#ffffff')]);
   const fronds = []; for (let k = 0; k < 7; k++) { const a = k / 7 * Math.PI * 2; fronds.push(colored(new THREE.PlaneGeometry(0.16, 0.42).rotateX(-1.1).translate(0, 0.02, 0.2).rotateY(a).translate(0, 0.97, 0), '#ffffff')); }
   const palm = merge([colored(new THREE.CylinderGeometry(0.025, 0.045, 1, 5).translate(0, 0.5, 0), '#8a7a62'), ...fronds]);
@@ -316,7 +364,7 @@ function kits() {
   const car = merge([colored(new THREE.BoxGeometry(1.8, 0.75, 4.4).translate(0, 0.45, 0), '#ffffff'), colored(new THREE.BoxGeometry(1.6, 0.5, 2.3).translate(0, 1.07, -0.15), '#2a3038')]);
   const lamp = merge([colored(new THREE.BoxGeometry(0.14, 7.5, 0.14).translate(0, 3.75, 0), '#5d6166'), colored(new THREE.BoxGeometry(0.3, 0.14, 2.2).translate(0, 7.45, 1.0), '#8a8f94')]);
   const gear = merge([colored(new THREE.BoxGeometry(0.28, 0.6, 0.22).translate(-0.2, 0.3, 0.1), '#9aa0a5'), colored(new THREE.BoxGeometry(0.16, 0.45, 0.16).translate(0.22, 0.22, -0.15), '#8a9095'), colored(new THREE.CylinderGeometry(0.07, 0.07, 0.5, 8).translate(0.25, 0.25, 0.25), '#b0b4b8'), colored(new THREE.BoxGeometry(1.02, 0.12, 1.02).translate(0, 0.06, 0).scale(1, 0.4, 1), '#77797c')]);
-  KITS = { box, gable: gableGeo(false), hip: gableGeo(true), tree, palm, conifer, car, lamp, gear, pool: new THREE.BoxGeometry(1, 0.2, 1).translate(0, 0.1, 0) };
+  KITS = { box, cyl, gable: gableGeo(false), hip: gableGeo(true), tree, palm, conifer, car, lamp, gear, pool: new THREE.BoxGeometry(1, 0.2, 1).translate(0, 0.1, 0) };
   return KITS;
 }
 // an instanced kit with capacity, per-instance colour (and style)
@@ -343,8 +391,8 @@ function put(L, x, y, z, yaw, sx, sy, sz, col, st) { _Q.setFromAxisAngle(_Y, yaw
 const CAR_COLS = ['#d8d8d8', '#1d1f22', '#8a8f94', '#6d1f1f', '#20324f', '#eeeeea', '#4a4f55', '#7a6a50', '#2f4a3a'];
 // ---------------------------------------------------------------- generation of one block's instances
 // ctx: { heightAt(x, z) -> { h, water }, blocked(x, z) -> bool (airport keep-out) }
-function lists() { const o = {}; for (const k of KIT_NAMES) o[k] = new List(); return o; }
-function genLowRise(bi, bj, info, ctx, out) {
+function lists() { const o = {}; for (const k of KIT_NAMES) o[k] = new List(); o.cyl = new List(); return o; } // cyl rides along outside KIT_NAMES: only the far ring (City) fills/builds it — the near-tile kits never see it
+export function genLowRise(bi, bj, info, ctx, out) {
   const S = HOOD.S, { c, s } = HOOD, ux = c, uz = -s, vx = s, vz = c; // grid axes in the local frame
   if (!info.park && h12(bi * 0.91, bj * 1.37) < S.tree * 0.75) { // tree-lined street: a tree every 12 m in the verge
     const sxL = info.artL ? 10.8 : 7.6, sxR = info.artR ? 10.8 : 7.6, span = B - sxL - sxR;
@@ -415,6 +463,6 @@ export { makeKits, lists, KIT_NAMES };
 let TM = null;
 const TROOF = {};
 export function tallKits() { const K = kits(); if (!TM) TM = { body: bodyMat(), flat: roofMat(4), gear: plain(0xffffff, { vc: true, k: 'gear' }) }; const rk = HOOD.S.roofKind; TROOF[rk] = TROOF[rk] || roofMat(rk);
-  return [['body', K.box.clone(), TM.body], ['flat', K.box.clone(), TM.flat], ['gear', K.gear.clone(), TM.gear], ['hip', K.hip.clone(), TROOF[rk]]]; }
+  return [['body', K.box.clone(), TM.body], ['flat', K.box.clone(), TM.flat], ['gear', K.gear.clone(), TM.gear], ['hip', K.hip.clone(), TROOF[rk]], ['cyl', K.cyl.clone(), TM.body]]; }
 // road corridors for the terrain shader (from Roads.shaderCorridors)
 export function roadUniforms(u, rc) { const segs = rc ? rc.segs : []; u.uRoadN.value = segs.length; for (let i = 0; i < 24; i++) { const s = segs[i]; u.uRoadSeg.value[i].set(s ? s[0] : 0, s ? s[1] : 0, s ? s[2] : 0, s ? s[3] : 0); u.uRoadW.value[i] = s ? s[4] : 0; } u.uRoadIx.value.set(rc?.ix ? rc.ix.x : 0, rc?.ix ? rc.ix.z : 0, rc?.ix ? rc.ix.r : 0); }
