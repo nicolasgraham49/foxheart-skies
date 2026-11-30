@@ -687,17 +687,32 @@ export function buildCabin(icao, rnd) {
   let depOn = false, depDone = false;
   const deplane = () => { depOn = true; depDone = false; let i = 0; for (const p of crowd.p.slice(0, N - 2)) { if (p.baby) { p.hidden = true; continue; } p.state = 'out'; p.mode = 'stand'; p.act = 'idle'; p.y = fl; p.delay = 1 + (i++) * 0.85; } };
   const deplaneInfo = () => ({ on: depOn, done: depDone });
+  // [Evacuation] the cabin empties for real when the captain calls the evac:
+  // the same door walk deplane() uses, but at evacuation pace — the whole
+  // load is up and moving within ~20 s (0.16 s stagger, not 0.85) and the
+  // aisle runs at better than double speed (updateOut's SPD). The exterior
+  // half — slides out, the run to the assembly point — is rescue.js; this
+  // half is what makes the cabin count reach zero, so nobody is left sitting
+  // in their seat while the slides are out. Driven by main.js's cabinStep
+  // (updateOut is otherwise only stepped on foot, and a crash-landed captain
+  // is in his seat). aboard counts only souls physically in the cabin:
+  // lounge/wait are still in the terminal, gone are out.
+  let evOn = false, evDone = false;
+  const evacuate = () => { evOn = true; evDone = false; LV.walkers.length = 0; let i = 0; for (const p of crowd.p.slice(0, N - 2)) { if (p.baby) { p.hidden = true; continue; } if (p.state === 'gone' || p.state === 'lounge' || p.state === 'wait') continue; p.walking = false; p.state = 'out'; p.mode = 'stand'; p.act = 'idle'; p.y = fl; p.delay = 0.3 + (i++) * 0.16; } };
+  const evacInfo = () => ({ on: evOn, done: evDone, aboard: crowd.p.slice(0, N - 2).reduce((n, p) => n + (!p.baby && p.state !== 'gone' && p.state !== 'lounge' && p.state !== 'wait' ? 1 : 0), 0) });
   const updateOut = (dt, t, cam) => {
+    const SPD = evOn ? 2.3 : 1; // [Evacuation] the rush for the door
     for (const p of crowd.p.slice(0, N - 2)) { if (p.state !== 'out') continue; p.delay -= dt; if (p.delay > 0) continue; p.mode = 'walk';
       const ax = p.aisleX ?? aisleOf(p.target.x);
-      if (Math.abs(p.x - ax) > 0.05 && p.z > CABIN.door.z + 0.7) { p.x -= Math.sign(p.x - ax) * Math.min(Math.abs(p.x - ax), 0.8 * dt); p.yaw = -Math.sign(p.x - ax) * Math.PI / 2; }
-      else if (p.z > CABIN.door.z + 0.2) { p.z -= 1.05 * dt; p.yaw = Math.PI; } else { p.x -= 1.0 * dt; p.yaw = -Math.PI / 2; if (p.x < CABIN.door.x - 0.42) { p.state = 'gone'; p.hidden = true; } } }
+      if (Math.abs(p.x - ax) > 0.05 && p.z > CABIN.door.z + 0.7) { p.x -= Math.sign(p.x - ax) * Math.min(Math.abs(p.x - ax), 0.8 * SPD * dt); p.yaw = -Math.sign(p.x - ax) * Math.PI / 2; }
+      else if (p.z > CABIN.door.z + 0.2) { p.z -= 1.05 * SPD * dt; p.yaw = Math.PI; } else { p.x -= 1.0 * SPD * dt; p.yaw = -Math.PI / 2; if (p.x < CABIN.door.x - 0.42) { p.state = 'gone'; p.hidden = true; } } }
     if (depOn && !depDone) depDone = !crowd.p.slice(0, N - 2).some(p => p.state === 'out'); // [Real turnaround] the last passenger is out
+    if (evOn && !evDone) evDone = !crowd.p.slice(0, N - 2).some(p => p.state === 'out'); // [Evacuation] the last passenger is out
     if (group.visible) crowd.commit(t, cam ? group.worldToLocal(cam.clone()) : null); // [Perf] same hidden-cabin gate as update()
   };
   // in-flight life: reactions to the PA, signs and the ride; a few passengers get up when the belt sign is off
   const pax = crowd.p.slice(0, N - 2).filter(p => !p.baby);
-  const seatAll = () => { for (const p of boarders) if (p.state !== 'seated') { p.hidden = false; p.state = 'seated'; p.mode = 'sit'; p.suitcase = p.backpack = false; p.x = p.target.x; p.z = p.target.z + 0.1; p.y = fl; p.yaw = Math.PI; p.windowSide = p.x < 0 ? 1 : -1; p.act = p.hasBaby ? 'baby' : Math.abs(p.x) > WINX ? 'window' : ['idle', 'phone', 'read', 'talk'][p.i % 4]; } if (baby && baby.state === 'babywait') { baby.state = 'seated'; baby.hidden = false; } boarded = boarders.length; crew2.act = 'idle'; };
+  const seatAll = () => { evOn = false; evDone = false; for (const p of boarders) if (p.state !== 'seated') { p.hidden = false; p.state = 'seated'; p.mode = 'sit'; p.suitcase = p.backpack = false; p.x = p.target.x; p.z = p.target.z + 0.1; p.y = fl; p.yaw = Math.PI; p.windowSide = p.x < 0 ? 1 : -1; p.act = p.hasBaby ? 'baby' : Math.abs(p.x) > WINX ? 'window' : ['idle', 'phone', 'read', 'talk'][p.i % 4]; } if (baby && baby.state === 'babywait') { baby.state = 'seated'; baby.hidden = false; } boarded = boarders.length; crew2.act = 'idle'; };
   // ---- boarding session API (main.js conducts; onfoot.js feeds the lounge side in 'lounge' feeder mode)
   const beginBoarding = () => { session.on = true; };
   const callGroup = g => { session.group = g; for (const p of boarders) if (p.group === g && p.state === 'lounge') { p.state = 'wait'; p.qT = 0; p.delay = p.gOrder * PACE; p.admitted = false; } };
@@ -738,7 +753,7 @@ export function buildCabin(icao, rnd) {
   const setSigns = (belt, smoke) => { if (belt && !sign.belt) { react('buckle', 4); LV.crewT = 60; LV.crewDir = 1; } sign.belt = belt; sign.smoke = smoke; paintSigns(); };
   const light = k => { sign.k = k; paintSigns(); shell?.setK(k); };
   crowd.commit(0);
-  return { group, zones, update, updateOut, deplane, deplaneInfo, crowd, mat, boarders, baby, seatsTotal: seats.length, seatAll, live, react, setSigns, light, sign, setScreen: shell?.setScreen || null, beginBoarding, callGroup, admitNext, setFeeder, boardingInfo, demoX: CABIN.aisleXs[0], aisleXs: CABIN.aisleXs.slice(), dispose() { group.traverse(o => { if (o.geometry && true) o.geometry.dispose(); }); at?.tex.dispose(); shell?.dispose(); } };
+  return { group, zones, update, updateOut, deplane, deplaneInfo, evacuate, evacInfo, crowd, mat, boarders, baby, seatsTotal: seats.length, seatAll, live, react, setSigns, light, sign, setScreen: shell?.setScreen || null, beginBoarding, callGroup, admitNext, setFeeder, boardingInfo, demoX: CABIN.aisleXs[0], aisleXs: CABIN.aisleXs.slice(), dispose() { group.traverse(o => { if (o.geometry && true) o.geometry.dispose(); }); at?.tex.dispose(); shell?.dispose(); } };
 }
 function signTexture(kind) {
   const c = document.createElement('canvas'); c.width = 128; c.height = 64; const x = c.getContext('2d');
