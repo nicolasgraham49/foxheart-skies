@@ -972,9 +972,27 @@ export class ATC {
       if (this.t - A.warnT > 50) { const tol = easy ? 600 : 300, cur = [altD(r100(s.altFt), this.ta()), altS(r100(s.altFt), this.ta())];
         if (A.reached && Math.abs(dev) > tol && (Math.sign(dev) === Math.sign(s.vsFpm) || Math.abs(s.vsFpm) < 300)) { A.warnT = this.t; this.flags.busts = (this.flags.busts || 0) + 1; this.atc(this.curK(), easy ? M(CS, ', just a reminder, your assigned altitude is ', this.Am(A.ft), '.') : M(CS, ', altitude check, I show you at ', cur, ', maintain ', this.Am(A.ft), '.'), 0.2); return; }
         if (!A.reached && this.t - A.t > 75 && Math.abs(dev) > 1000 && ((Math.sign(s.vsFpm) === Math.sign(dev) && Math.abs(s.vsFpm) > 300) || Math.abs(s.vsFpm) < 200)) { A.warnT = this.t; this.atc(this.curK(), M(CS, ', ', this.cmdAlt(A.ft, s.altFt), easy ? ', when you are ready.' : M(', I show you ', Math.abs(s.vsFpm) < 200 ? 'level at ' : 'at ', cur, '.')), 0.2); return; } } }
-    const H = this.hdgA; if (H && live && this.t - H.t > 30) { const want = H.fix ? gcBrg(s.lat, s.lon, H.fix.lat, H.fix.lon) : H.hdg; const err = Math.abs(wrap180(s.trk - want));
+    const H = this.hdgA; if (H && live && this.t - H.t > 30) {
+      // [Playtest fix · check heading] ONE shared brain: a pilot established on his route is
+      // judged against the route's live desired track (ctx.navTrack) — the leg bends, so a
+      // frozen assigned heading, or a direct bearing to a fix his plan has sequenced past, is
+      // not a standard he can hold, and nagging him for it every minute is just noise. Off a
+      // route the assignment stays the standard, with the same tolerances and cadence.
+      const nt = this.o.ctx.navTrack ? this.o.ctx.navTrack() : null;
+      let want, fixRef = null;
+      if (nt) want = nt.trk;
+      else if (H.fix) {
+        const dFix = gcNm(s.lat, s.lon, H.fix.lat, H.fix.lon), bFix = gcBrg(s.lat, s.lon, H.fix.lat, H.fix.lon);
+        // passed-fix guard (sampled over >= 10 s): the fix is behind him and the distance is
+        // opening — the direct-to clearance is spent; never call him back to it. The frozen
+        // heading he was given with it stays as the (quiet) reference.
+        if (H.fixS && this.t - H.fixS.t >= 10) { if (dFix > H.fixS.d + 0.8 && Math.abs(wrap180(bFix - s.trk)) > 90) H.fix = null; H.fixS = { d: dFix, t: this.t }; }
+        else if (!H.fixS) H.fixS = { d: dFix, t: this.t };
+        if (H.fix) { want = bFix; fixRef = H.fix; } else want = H.hdg;
+      } else want = H.hdg;
+      const err = Math.abs(wrap180(s.trk - want));
       H.bad = err > (easy ? 40 : 20) ? H.bad + dt : 0;
-      if (H.bad > 12 && this.t - H.warnT > 60) { H.warnT = this.t; this.atc(this.curK(), H.fix ? M(CS, ', check your track, proceed direct ', [H.fix.id, twyS(H.fix.id)], '.') : M(CS, ', check heading, fly heading ', [hdgD(H.hdg), digits(hdgD(H.hdg))], '.'), 0.2); return; } }
+      if (H.bad > 12 && this.t - H.warnT > 60) { H.warnT = this.t; this.atc(this.curK(), fixRef ? M(CS, ', check your track, proceed direct ', [fixRef.id, twyS(fixRef.id)], '.') : M(CS, ', check heading, fly heading ', [hdgD(H.hdg), digits(hdgD(H.hdg))], '.'), 0.2); return; } }
     const S = this.spdA; if (S && live && this.t - S.t > 60 && Math.abs(s.ias - S.kt) > 25 && this.t - S.warnT > 90) { S.warnT = this.t; this.atc(this.curK(), M(CS, ', maintain ', [S.kt + ' kt', digits(S.kt) + ' knots'], '.'), 0.2); }
   }
   setAssigned(ft) { this.assignAlt(ft); }
