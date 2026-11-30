@@ -259,7 +259,7 @@ function emergencyStep(dt) { // scraping noise on a belly slide; the rescue serv
 function hardTierFor(fpm) { return fpm > 1650 ? 3 : fpm > 1250 ? 2 : fpm > 900 ? 1 : 0; }
 function applyHardLanding(fpm) {
   const tier = hardTierFor(fpm); if (!tier || W.damage) return;
-  const D = W.damage = { tier, fpm, gear: tier === 1 ? 'bent' : 'collapsed', smoke: true, fire: tier >= 2, exploded: tier === 3, dispatched: false, stopped: false, ended: false, stopT: 0, endAt: 0, t: W.simTime };
+  const D = W.damage = { tier, fpm, gear: tier === 1 ? 'bent' : 'collapsed', smoke: true, fire: tier >= 2, exploded: tier === 3, dispatched: false, stopped: false, ended: false, stopT: 0, endAt: 0, t: W.simTime, offField: !ground(fdm.pos.x, fdm.pos.z).apt }; // [Evac] offField: the touchdown sits outside every built airport's ground zone (ground().apt is the sim's own word for "on an airport") — a field, not a field airport. It decides the tier-1 fork in damageStep: limp to a gate on-airport, evacuate in place off-field
   fdm.gearDamage = tier; // [Gear-off slide] tier >= 2: the FDM reads this and tears the gear off — the rollout becomes a real belly slide (scrape, sparks, belly friction) into the same stop damageStep closes in place
   aircraft.position.copy(fdm.pos); aircraft.quaternion.copy(fdm.q); aircraft.updateMatrixWorld(true);
   if (tier === 3) { rescue.burst(aircraft); audio.thump(1); pad.rumble(1, 1, 900); }
@@ -275,11 +275,21 @@ function damageStep(dt) { // a WRECKED jet (tier 2/3) cannot taxi to a gate: bra
   // stop; a ground-speed governor keeps her at a ~10 kt limp (taxi thrust
   // capped, brakes riding her down past it), ARFF follows her to the gate
   // (the trucks' slots track the airframe), and the trip completes through
-  // the normal parkAtGate path.
+  // the normal parkAtGate path. [Evac] OFF-FIELD tier 1 is the exception to
+  // the exception: there is no gate out in a field, so she is brought to a
+  // stop and evacuated in place (below) — the playtest gap where a bent-gear
+  // jet sat in a field short of the field with a full cabin forever.
   const D = W.damage; if (!D) return;
   if (D.tier === 1) {
-    if (fdm.onGround) { fdm.tl = Math.min(fdm.tl, 0.4); const gs1 = Math.hypot(fdm.vel.x, fdm.vel.z) / KT; if (gs1 > 10) fdm.brake = Math.max(fdm.brake, gs1 > 13 ? 0.85 : 0.5); }
+    if (fdm.onGround && !D.offField) { fdm.tl = Math.min(fdm.tl, 0.4); const gs1 = Math.hypot(fdm.vel.x, fdm.vel.z) / KT; if (gs1 > 10) fdm.brake = Math.max(fdm.brake, gs1 > 13 ? 0.85 : 0.5); }
+    if (fdm.onGround && D.offField && !D.ended) { fdm.tl = Math.min(fdm.tl, 0.4); const gs0 = Math.hypot(fdm.vel.x, fdm.vel.z) / KT; if (gs0 < 12) fdm.brake = Math.max(fdm.brake, 0.6); } // [Evac] no limp in a field: thrust capped, brakes bring her to a stop
     if (!D.dispatched && fdm.onGround) { rescueDispatch(); D.dispatched = rescue.trucks.length > 0; }
+    if (D.offField) { // [Evac] stopped + scored off-field: the evacuation runs ON ITS OWN after a short beat, and the trip closes in place once the response has staged AND the cabin is empty (or the long grace expires)
+      const gs = Math.hypot(fdm.vel.x, fdm.vel.z) / KT;
+      if (fdm.onGround && gs < 2) D.stopT += dt; else D.stopT = 0;
+      if (!D.ended && D.stopT > 3 && W.scored) { D.ended = true; D.stopped = true; D.endAt = W.simTime + 90; if (!W.evac) evacuate(); }
+      if (D.ended && !W.tripDone) { const cab = cabinObj(); const cabDone = !cab || !cab.evacInfo || cab.evacInfo().done; if (((rescue.trucks.length && rescue.trucks.every(t => t.parked)) && cabDone) || W.simTime > D.endAt) finishTrip(); }
+    }
     return;
   }
   if (fdm.onGround) { fdm.brake = Math.max(fdm.brake, 1); fdm.tl = Math.min(fdm.tl, 0.05); }
@@ -289,7 +299,7 @@ function damageStep(dt) { // a WRECKED jet (tier 2/3) cannot taxi to a gate: bra
   if (!D.ended && D.stopT > 2 && W.scored) { D.ended = true; D.stopped = true; if (D.tier >= 2 && !W.evac) evacuate(); D.endAt = W.simTime + 90; }
   if (D.ended && !W.tripDone && ((rescue.trucks.length && rescue.trucks.every(t => t.parked)) || W.simTime > D.endAt)) finishTrip();
 }
-function evacuate() { if (W.evac) return; W.evac = true; Object.assign(sys.sw, { master1: false, master2: false }); fdm.engRun = [false, false]; fdm.parkBrake = true; paSay('evac'); aircraft.updateMatrixWorld(true); rescue.evacuate(aircraft, !!fdm.belly); rescueDispatch(); W.foam = true; toast('Evacuation: slides are inflating and passengers are leaving the aircraft.', 6000); }
+function evacuate() { if (W.evac) return; W.evac = true; Object.assign(sys.sw, { master1: false, master2: false }); fdm.engRun = [false, false]; fdm.parkBrake = true; paSay('evac'); aircraft.updateMatrixWorld(true); rescue.evacuate(aircraft, !!fdm.belly); const cab = ensureCabin(); if (cab && cab.evacuate) cab.evacuate(); rescueDispatch(); W.foam = true; toast('Evacuation: slides are inflating and passengers are leaving the aircraft.', 6000); } // [Evac] the cabin empties too (interiors.js rush for the door, driven by cabinStep) — the slides are not out on a cabin still full of seated passengers
 let taxiLine = null;
 const airportsRoot = new THREE.Group(); scene.add(airportsRoot);
 // blob shadow
@@ -1481,7 +1491,7 @@ function nextStep() {
   if (f.onGround) {
     if (W.parkedAt) return { label: 'Stand up and walk out', run: () => enterFoot('arr') };
     { const fa = fails.nextAction(); if (fa) return fa; }
-    if (gs < 3 && fdm.td && !W.evac && (fdm.belly || sys.fire[0].on || sys.fire[1].on || (atc.flags.emer && fails.emergency === 'mayday'))) return { label: 'Evacuate the aircraft', run: evacuate };
+    if (gs < 3 && fdm.td && !W.evac && (fdm.belly || sys.fire[0].on || sys.fire[1].on || (atc.flags.emer && fails.emergency === 'mayday') || (W.damage && W.damage.offField))) return { label: 'Evacuate the aircraft', run: evacuate }; // [Evac] the union, stopped on the ground: belly, fire, MAYDAY — and now any damage that came to rest OFF-FIELD, where no gate exists to limp to
     if (W.damage && W.damage.tier >= 2) return null; // [Hard landings] no gate/taxi/start steps for a WRECKED jet — the ECAM/evac steps above are its whole world now · [Leeway Nov 29] a tier 1 bent-gear jet keeps its steps: limping to a gate IS its world
     if (W.autoStart) return { label: (AUTOSTART[Math.min(W.autoStart.i, AUTOSTART.length - 1)][0]) + '…', run: null };
     if (atcStep && ['rb', 'ho', 'clr'].includes(o.id)) return atcStep;
@@ -1490,6 +1500,7 @@ function nextStep() {
     if (!eng) return { label: 'Start engines', run: startEngines };
     if (W.push && !W.push.done) return { label: 'Pushback in progress…', run: null };
     if (f.td && gs < 4) { const st = nearestFreeStand(120); if (st) return { label: 'Park at gate ' + (st.gateName || ''), run: () => parkAtGate(st) }; }
+    if (gs < 3 && fdm.td && !W.evac && W.damage) return { label: 'Evacuate the aircraft', run: evacuate }; // [Evac] a damaged jet stopped anywhere is the captain's to evacuate — on-airport tier 1 reaches this only when no park step is on offer, so "limp to the gate OR evacuate" both stay his choice (tier 2/3 never get here: the null return above owns them)
     if (onDepRunway() && f.tl < 0.6 && !f.td) return { label: 'Take off: brakes off, takeoff thrust', run: () => { f.parkBrake = false; if (f.flapIdx === 0) f.setFlaps(1); f.tl = 1; f.ap.athr = false; f.spoilersArmed = true; toast('Takeoff thrust. At VR pull the left stick back gently.', 5000); } };
     if (atcStep) return atcStep;
     if (f.parkBrake && gs < 1) return { label: 'Release the parking brake', run: () => { f.parkBrake = false; toast('Parking brake released'); } };
@@ -1951,6 +1962,7 @@ function cabinStep(dt) { // flight cabin (people, crew director) + cabin crew ph
     cb.live(W.paused ? 0 : dt * W.timeAccel, W.simTime, null, { belt: W.signs.belt, airborne: !fdm.onGround, comfort: CC.v, visible: false, lights: cabinLights(dt) });
     if (held) Object.assign(c2, _c2s);
     if (W.boarding && W.boarding.phase === 'boarding' && cb.update) cb.update(W.paused ? 0 : dt * W.timeAccel, W.simTime, camera.position); // walk the boarding chain while the captain watches from the deck or the cabin (on foot, foot.update drives it instead)
+    if (W.evac && cb.evacInfo && cb.evacInfo().on && !cb.evacInfo().done) cb.updateOut(W.paused ? 0 : dt * W.timeAccel, W.simTime, null); // [Evac] drive the cabin's rush for the door while the evac runs — updateOut is otherwise only stepped on foot, and a crash-landed captain is in his seat
     if (W.brief && (W.brief.st === 'title' || W.brief.st === 'run')) pinDemo(cb, W.brief.st === 'run' ? W.brief.beat : null); // the safety demonstrator holds the aisle spot live() would otherwise walk away from; briefStep owns the timeline
     if (vis) cb.crowd.commit(W.simTime, cb.group.worldToLocal(_cabCam.copy(camera.position))); else cb.crowd.tickCrew?.(W.simTime); } }
   boardingStep(W.paused ? 0 : dt * W.timeAccel);
