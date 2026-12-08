@@ -59,7 +59,7 @@ export class Traffic {
   make(liv = 0, varn = 'std') {
     const L = TRAFFIC_LIVERIES[liv % TRAFFIC_LIVERIES.length], geo = this.geoSet[varn] || this.geo, kz = VARIANT_KZ[varn] || 1;
     const grp = new THREE.Group();
-    const bm = atmos(new THREE.MeshStandardMaterial({ vertexColors: true, color: new THREE.Color(L.body[0], L.body[1], L.body[2]), roughness: 0.4, metalness: 0.15 }));
+    const bm = atmos(new THREE.MeshStandardMaterial({ vertexColors: true, color: new THREE.Color(L.body[0], L.body[1], L.body[2]), roughness: 0.22, metalness: 0.3, envMapIntensity: 1.8 })); // [Visual pass 2] same gloss treatment as the parked fleet (airport.js)
     grp.add(new THREE.Mesh(geo.body, bm));
     grp.add(new THREE.Mesh(geo.fin, trafficFinMaterial(liv)));
     if (geo.titles) { const tm = new THREE.Mesh(geo.titles, trafficTitlesMaterial(liv)); tm.renderOrder = 2; grp.add(tm); }
@@ -76,11 +76,12 @@ export class Traffic {
   }
   makeTug() { // minimal pushback tug (a child of the plane's group, nose-gear local frame)
     const g = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.8, 4.6), new THREE.MeshStandardMaterial({ color: 0xd8d3c3, roughness: 0.7, metalness: 0.1 }));
+    // [Visual pass 2] the tug was three matte boxes; give the body vehicle gloss and the cab a glass read
+    const body = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.8, 4.6), new THREE.MeshStandardMaterial({ color: 0xd8d3c3, roughness: 0.3, metalness: 0.3, envMapIntensity: 1.4 }));
     body.position.y = 0.55; g.add(body);
-    const cab = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.7, 1.6), new THREE.MeshStandardMaterial({ color: 0x2c3136, roughness: 0.4, metalness: 0.2 }));
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.7, 1.6), new THREE.MeshStandardMaterial({ color: 0x2c3136, roughness: 0.12, metalness: 0.5, envMapIntensity: 1.8 }));
     cab.position.set(0, 1.25, 0.4); g.add(cab);
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 3.4), new THREE.MeshStandardMaterial({ color: 0x777777, roughness: 0.6 }));
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 3.4), new THREE.MeshStandardMaterial({ color: 0x777777, roughness: 0.35, metalness: 0.6, envMapIntensity: 1.2 }));
     bar.position.set(0, 0.35, 3.6); g.add(bar);
     g.visible = false; return g;
   }

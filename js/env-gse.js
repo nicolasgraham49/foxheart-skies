@@ -71,10 +71,14 @@ export function gseMats(q = 'high') {
   const belt = new THREE.MeshStandardMaterial({ map: _beltTex, roughness: 0.8 }); belt.userData.key = 'gseBelt';
   const wand = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 1.2, 0.25) }); wand.userData.key = 'gseWand';
   MATS = {
-    paint: std('gsePaint', { map: tex, roughness: 0.42, metalness: 0.08 }),
-    dark: std('gseDark', { roughness: 0.82, metalness: 0.0 }),
-    metal: std('gseMetal', { roughness: 0.34, metalness: 0.55 }),
-    glass: std('gseGlass', { roughness: 0.06, metalness: 0.4, emissive: 0x0b1118 }),
+    // [Visual pass 2] GSE read as flat matte toy boxes: paint was rough (0.42) with almost
+    // no metalness and default env response, so the PMREM sky never showed on the vehicles.
+    // Paint drops to a vehicle-gloss 0.22 / 0.3 with the env pushed up, glass mirrors harder,
+    // bare metal picks the sky up, and even the dark trim gets a working sheen.
+    paint: std('gsePaint', { map: tex, roughness: 0.15, metalness: 0.45, envMapIntensity: 2.0 }), // [Visual pass 2 — pushed harder] round 1 (0.22/0.3/1.6) was still near-invisible on white paint in the apron shot; gloss + metalness up again so side panels take a sky sheen
+    dark: std('gseDark', { roughness: 0.5, metalness: 0.15, envMapIntensity: 1.1 }),
+    metal: std('gseMetal', { roughness: 0.22, metalness: 0.7, envMapIntensity: 1.7 }),
+    glass: std('gseGlass', { roughness: 0.05, metalness: 0.5, emissive: 0x0b1118, envMapIntensity: 2.6 }),
     lamp: atmos(Object.assign(new THREE.MeshBasicMaterial({ vertexColors: true }), { userData: { key: 'gseLamp' } })),
     beacon: atmos(beacon), belt: atmos(belt), wand: atmos(wand),
     crew: std('gseCrew', { roughness: 0.78, metalness: 0.0 }),
