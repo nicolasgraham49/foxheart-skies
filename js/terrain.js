@@ -191,10 +191,22 @@ void main(){
   // field patchwork
   vec2 q = mat2(0.94, 0.34, -0.34, 0.94) * p; vec2 cell = floor(q / vec2(420.0, 300.0)); float hc = h12(cell);
   vec3 fieldC = hc < 0.3 ? cDry * 1.08 : hc < 0.55 ? cGrass * 1.15 : hc < 0.75 ? cSoil : cDark * 1.2;
+  // [Visual pass 1] the raw 4-colour patchwork read as a SimCity quilt from altitude: grade each
+  // cell with the large noise and pull the palette 30% toward the local base colour, so fields
+  // read as tinted land, not tiles.
+  fieldC *= 0.9 + 0.2 * n1; fieldC = mix(col, fieldC, 0.45); // [Visual pass 2 — pushed harder] cells keep less of their saturated palette colour: the air shot's foreground patchwork was the second quilt, and round 1's distance fade alone started too far out to touch it
   vec2 fq = fract(q / vec2(420.0, 300.0)); float edge = smoothstep(0.0, 0.02, min(min(fq.x, 1.0-fq.x), min(fq.y, 1.0-fq.y)));
   float fieldsW = uFields * smoothstep(0.35, 0.6, vnoise(p/5000.0 + 3.0)) * (1.0 - m.g) * (1.0 - smoothstep(0.12, 0.4, planetAt(pL).b * uPlanetOn)); // no field patchwork on mountains
+  // [Visual pass 2] the 420x300 m field cells are the second quilt (after the suburb grid):
+  // real farmland loses its cell contrast with haze/distance long before the cells themselves
+  // sub-pixel out. Fade the whole patchwork weight out between 2.5 and 9 km so cruise-altitude
+  // ground reads as tinted land, not graph paper.
+  fieldsW *= 1.0 - smoothstep(1200.0, 6000.0, dist); // [Visual pass 2 — pushed harder] fade starts at 1.2 km (was 2.5 km in round 1, which the air shot proved too late)
   col = mix(col, fieldC * mix(0.8, 1.0, edge), fieldsW);
   col *= 0.88 + 0.24 * n3;
+  // [Visual pass 1] micro grain for close range (taxi/gate distances): a 6.5 m octave, faded out
+  // by 1.8 km so it never shimmers from altitude.
+  col *= 1.0 + (vnoise(p / 6.5) - 0.5) * 0.13 * (1.0 - smoothstep(400.0, 1800.0, dist));
   // rock on steep slopes and high ground
   col = mix(col, cSoil * 0.9 + 0.05, smoothstep(0.88, 0.72, N.y));
   col = mix(col, vec3(0.42, 0.40, 0.38), smoothstep(1400.0, 2600.0, vW.y));
@@ -239,15 +251,19 @@ void main(){
     vec3 wn = normalize(vec3((w0 - wx)*amp, 1.0, (w0 - wz)*amp));
     vec3 R = reflect(vd, wn); R.y = max(abs(R.y), 0.06);
     float fres = 0.02 + 0.98 * pow(1.0 - max(dot(-vd, wn), 0.0), 5.0);
-    fres = min(fres, 0.38);
+    fres = min(fres, 0.62); // [Visual pass 2] cap was 0.38: at grazing angles the bay stayed a flat matte slab — real water goes mostly mirror at grazing
     vec3 sky = atmSky(normalize(R)) * mix(0.5, 0.75, smoothstep(0.05, 0.5, uSunDir.y));
     float shallow = 1.0 - smoothstep(0.53, 0.8, m.r);
     vec3 deep = mix(vec3(0.006, 0.026, 0.05), cShallow * 0.5, shallow);
     vec3 body = deep * (uSunCol * max(uSunDir.y, 0.0) * 0.6 + uAmbCol * 0.9);
     float near = 1.0 - smoothstep(1500.0, 12000.0, dist);
     float sd = max(dot(R, uSunDir), 0.0);
-    float spec = pow(sd, 900.0) * 24.0 * near + pow(sd, mix(160.0, 400.0, near)) * mix(0.45, 0.25, near);
-    vec3 wcol = mix(body, sky, fres) + uSunCol * spec * smoothstep(-0.02, 0.05, uSunDir.y);
+    float spec = pow(sd, 900.0) * 24.0 * near + pow(sd, mix(160.0, 400.0, near)) * mix(0.8, 0.45, near); // [Visual pass 2] mid lobe up ~1.8x
+    // [Visual pass 2] the golden-hour glitter path: a broad sun lobe broken by fast chop
+    // sparkle. The old spec died beyond 1.5 km (the near term), so from cruise the bay had
+    // NO sun path at all — this term is distance-independent and is what the eye catches.
+    float glit = pow(sd, 42.0) * (0.45 + 1.1 * vnoise(p * 1.35 + vec2(t * 0.6, -t * 0.35))) * 0.85;
+    vec3 wcol = mix(body, sky, fres) + uSunCol * (spec + glit) * smoothstep(-0.02, 0.05, uSunDir.y);
     lit = mix(lit, wcol, water);
   }
   // ---- night city lights ----

@@ -32,7 +32,7 @@ export function bldMats() {
   const roof = ctex(128, 128, (c, w, h) => { c.fillStyle = '#a3967f'; c.fillRect(0, 0, w, h); for (let x = 0; x < w; x += 32) { c.fillStyle = '#c4b198'; c.fillRect(x, 0, 3, h); c.fillStyle = '#77694f'; c.fillRect(x + 3, 0, 2, h); } speck(c, w, h, 300, 0.08); });
   const std = (key, o) => { const m = new THREE.MeshStandardMaterial({ vertexColors: true, ...o }); m.userData.key = key; return atmos(m); };
   // curtain wall: metric uv (u along, v up); mullions 1.8 m, transoms 3.6 m; sky reflection (fresnel) + warm lit floors at night
-  const glass = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.08, metalness: 0.1 }); glass.defines = { USE_UV: '' }; glass.userData.key = 'cwall';
+  const glass = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.08, metalness: 0.55, envMapIntensity: 1.9 }); glass.defines = { USE_UV: '' }; glass.userData.key = 'cwall'; // [Visual pass 2 — pushed harder] metalness 0.1 made the PBR reflection dielectric-weak; coated glass reads near-metallic for reflections, and the env push makes the curtain wall mirror the sky for real
   glass.onBeforeCompile = sh => {
     sh.uniforms.uNight = ATM.uNight;
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight; float gFrame = 0.0, gRnd = 0.0;\n' + NOISE_GLSL)
@@ -45,7 +45,13 @@ export function bldMats() {
         float fr = 0.05 + 0.95 * pow(1.0 - clamp(dot(-Vw, Nw), 0.0, 1.0), 5.0);
         vec3 sk = atmSky(normalize(vec3(Rw.x, max(Rw.y, 0.03), Rw.z))); sk = mix(sk * vec3(0.32, 0.31, 0.29), sk, smoothstep(-0.08, 0.06, Rw.y));
         vec3 room = uNight * step(0.30, gRnd) * vec3(1.0, 0.78, 0.52) * (0.24 + 0.30 * gRnd) * 0.72 + (1.0 - uNight) * vec3(0.035, 0.04, 0.04) * (0.6 + 0.8 * gRnd); // [Playtest2] lit-cell emission was up to ~1.7 HDR before exposure: the facade read as a blinding checkerboard. First cut (peak 0.58) still read as a bright wall head-on through the windshield, so peak is now ~0.39: warm lit rooms, no white-out, same pattern at every airport (identity tint still multiplies via vColor)
-        totalEmissiveRadiance += (1.0 - gFrame) * (sk * (0.18 + 0.82 * fr) * 0.75 + room * vColor); }`);
+        // [Visual pass 2] the facade read as flat dark panels from the apron: the sky
+        // reflection term was capped at 0.75 and had no sun response. Reflection up ~1.8x,
+        // plus a true sun glint — a tight pow(dot(R, sun)) streak that only fires when the
+        // camera sits in the mirror direction, so at golden hour the curtain wall flashes
+        // amber like real glass instead of staying matte. Room term untouched (Playtest2 cap).
+        float sg = pow(max(dot(normalize(vec3(Rw.x, max(Rw.y, 0.03), Rw.z)), uSunDir), 0.0), 160.0) * smoothstep(-0.03, 0.10, uSunDir.y);
+        totalEmissiveRadiance += (1.0 - gFrame) * (sk * (0.18 + 0.82 * fr) * 1.7 + vec3(1.0, 0.60, 0.28) * sg * 2.4 + room * vColor); }`); // [Visual pass 2 — pushed harder] emissive sky term 1.35 -> 1.7 (round 1's raise was still subtle in the apron shot)
   };
   const sign = new THREE.MeshBasicMaterial({ vertexColors: true }); sign.userData.key = 'bldSign';
   MT = { panel: std('bldPanel', { map: panel, roughness: 0.55, metalness: 0.15 }), conc: std('bldConc', { map: conc, roughness: 0.92 }), roof: std('bldRoof', { map: roof, roughness: 0.4, metalness: 0.45 }),

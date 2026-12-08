@@ -329,7 +329,7 @@ function patchFinLogo(mat, instanced, tile) {
 // Flying traffic: one material per plane, fin colour baked, logo tile as a uniform.
 export function trafficFinMaterial(liv) {
   const L = TRAFFIC_LIVERIES[liv % TRAFFIC_LIVERIES.length];
-  const m = new THREE.MeshStandardMaterial({ color: new THREE.Color(L.fin[0], L.fin[1], L.fin[2]), roughness: 0.4, metalness: 0.1, side: THREE.DoubleSide });
+  const m = new THREE.MeshStandardMaterial({ color: new THREE.Color(L.fin[0], L.fin[1], L.fin[2]), roughness: 0.28, metalness: 0.2, side: THREE.DoubleSide, envMapIntensity: 1.3 }); // [Visual pass 2] gloss to match the bodies
   patchFinLogo(m, false, liv % TRAFFIC_LIVERIES.length); return atmos(m);
 }
 // Parked fleet: one shared white material; the fin colour arrives via instance colour and
@@ -337,7 +337,7 @@ export function trafficFinMaterial(liv) {
 let _parkFinMat = null;
 export function trafficParkedFinMaterial() {
   if (_parkFinMat) return _parkFinMat;
-  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4, metalness: 0.1, side: THREE.DoubleSide });
+  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.28, metalness: 0.2, side: THREE.DoubleSide, envMapIntensity: 1.3 }); // [Visual pass 2] gloss to match the bodies
   patchFinLogo(m, true, 0); return _parkFinMat = atmos(m);
 }
 function patchTitles(mat, instanced, tile) {

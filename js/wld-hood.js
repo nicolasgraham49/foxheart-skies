@@ -210,20 +210,40 @@ vec4 hoodGround(vec2 p, vec2 pL, float urbMask, vec3 grass, vec3 dark, float px)
   // ---- far LODs: lot average (7-16 m per pixel) then block average (beyond 30 m per pixel), streets anti-aliased by coverage
   float k = smoothstep(3.0, 7.0, px), kB = smoothstep(16.0, 32.0, px); vec3 rm = (uRoofs[0] + uRoofs[1] + uRoofs[2] + uRoofs[3]) * 0.25, conc = vec3(0.55, 0.53, 0.5);
   vec3 blk = park ? mix(lawnB, dark * 1.1, 0.5) : apt ? mix(vec3(0.36, 0.355, 0.35), dark * 1.1, 0.2) : lawnB * 0.5 + rm * 0.3 + dark * 1.05 * 0.11 + conc * 0.09; // [City realism] far suburbs carry more roof/concrete and less lawn, so sprawl reads as built fabric from altitude, not farmland
-  blk *= 0.84 + 0.32 * h12(bi * 0.71); if (apt) blk *= 0.85 + 0.3 * h12(bi * vec2(3.7, 2.9)); vec3 lotC3 = blk; // [City realism] wider block-to-block variance so the far field keeps structure instead of washing flat
+  blk *= 0.84 + 0.32 * h12(bi * 0.71); if (apt) blk *= 0.85 + 0.3 * h12(bi * vec2(3.7, 2.9));
+  // [Visual pass 2] districts, not dice: the per-block hash roll above (0.84 + 0.32) made every
+  // 110 m block its own colour — from altitude that IS the checkerboard (pass 1 verdict: the
+  // owner saw no difference because the quilt survived). At far LOD the block roll is damped
+  // to a whisper and a kilometre-scale district tone takes over: whole neighbourhoods share a
+  // tint with a warm/cool drift, so the eye reads sprawl districts instead of graph paper.
+  float dtn = vnoise(p / 1500.0) * 0.65 + vnoise(p / 430.0) * 0.35;
+  blk = mix(blk, blk * (0.78 + 0.44 * dtn) * vec3(1.0 + (dtn - 0.5) * 0.22, 1.0, 1.0 - (dtn - 0.5) * 0.16), kB * 0.85);
+  vec3 lotC3 = blk;
   if (!park && !apt && kB < 1.0) { // per-lot speckle: each lot's own roof colour and lawn tone
     bool tr = cls == 3.0 && h12(bi * vec2(2.1, 1.7)) < uHoodS.z; float sL = aL ? 10.8 : 7.6, sR = aR ? 10.8 : 7.6, lwF = cls == 1.0 ? 30.0 : cls == 2.0 ? 22.0 : tr ? 6.4 : 15.0, nF = max(1.0, floor((${B.toFixed(1)} - sL - sR) / lwF)), lw2 = (${B.toFixed(1)} - sL - sR) / nF;
     float rw2 = f.y < ${(B / 2).toFixed(1)} ? 0.0 : 1.0, li2 = clamp(floor((f.x - sL) / lw2), 0.0, nF - 1.0); vec2 k2 = vec2(bi.x * 7.0 + li2, bi.y * 5.0 + rw2 * 2.3);
     vec3 roofL = uRoofs[int(h12(k2 + 18.0 * vec2(3.7, 1.9)) * 5.99)]; float rf = cls == 1.0 ? 0.20 : cls == 2.0 ? 0.27 : 0.38; lotC3 = lawnB * (0.84 + 0.24 * h12(k2 + 20.0 * vec2(3.7, 1.9))) * (1.0 - rf - 0.17) + roofL * rf + dark * 1.05 * 0.11 + conc * 0.06; } // [City realism] roof fraction up in the lot-average band (see blk above)
+  // [Visual pass 2 — pushed harder] round 1 only touched the px>16 band and the air shot
+  // proved the mid-field lives at 7-16 m/px, where per-lot dice still read as quilt. Blend
+  // each lot 40% toward its block tone and give the band the district tint too.
+  if (!park && !apt) { lotC3 = mix(lotC3, blk, 0.40); lotC3 *= (0.86 + 0.28 * dtn) * vec3(1.0 + (dtn - 0.5) * 0.18, 1.0, 1.0 - (dtn - 0.5) * 0.13); }
   float dcl = min(min(f.x, ${B.toFixed(1)} - f.x), min(f.y, ${B.toFixed(1)} - f.y)), sw = ${(RW + SW).toFixed(1)}; float st = clamp((sw - dcl) / px + 0.5, 0.0, 1.0) * clamp(2.0 * sw / px, 0.0, 1.0);
+  // [Visual pass 2] side streets melt into the fabric as the pixel grows: at 30 m/px a real
+  // suburb shows NO individual side streets, only arterial corridors (handled below) — the
+  // un-faded st term was drawing the full ruler grid at every altitude, half the quilt.
+  st *= 1.0 - 0.62 * kB;
   vec3 far = mix(mix(lotC3, blk, kB), asph * 1.25, st);
+  // [Visual pass 2] tree-canopy districts: from altitude, mature Tampa suburbs read as dark
+  // green canopy patches with roofs peeking through, not lawn-green graph paper. Broad
+  // fbm patches darken the far fabric toward canopy green (never on streets/parks/apts).
+  if (!park && !apt) { float can = smoothstep(0.48, 0.78, fbm5(p / 680.0 + 3.0)); far = mix(far, dark * 1.25, can * (0.14 + 0.30 * kB) * (1.0 - st)); } // [Visual pass 2 — pushed harder] canopy now bites in the speckle band too, not only at kB=1
   // [City realism] the arterial grid (every 8th street) stays legible at far LOD: a real corridor
   // (road + setbacks + parking, ~22 m of dark band) reads darker than the block average long after
   // single streets have sub-pixeled out — without it the painted city washes into a flat smear.
   float dArt = 1e5;
   if (!park && dn > 0.3) { vec2 ga = abs(fract(g / ${(8 * B).toFixed(1)}) - 0.5) * ${(8 * B).toFixed(1)}; dArt = min(ga.x, ga.y);
     float aCov = clamp((11.0 - dArt) / px + 0.5, 0.0, 1.0) * clamp(26.0 / px, 0.0, 1.0);
-    far = mix(far, asph * 1.15, aCov * (cls >= 3.0 ? 0.5 : 0.3)); }
+    far = mix(far, asph * 1.15, aCov * (cls >= 3.0 ? 0.5 : 0.38)); } // [Visual pass 2] suburbs keep a touch more arterial as side streets fade (see st fade above)
   vec3 farGlow = lamp * clamp((10.0 - dcl) / px + 0.5, 0.0, 1.0) * clamp(16.0 / px, 0.0, 1.0) * (artNear ? 0.6 : 0.32) + vec3(1.0, 0.75, 0.45) * 0.03 * step(cls, 3.5) * (1.0 - float(park)) + vec3(1.0, 0.78, 0.5) * 0.05 * step(4.5, cls) * (1.0 - float(park)) // [City realism] core blocks glow faintly warm at far LOD too
     + lamp * clamp((11.0 - dArt) / px + 0.5, 0.0, 1.0) * clamp(20.0 / px, 0.0, 1.0) * 0.4; // [City realism] arterials burn brighter than side streets at night, so the night grid gains hierarchy
   if (k >= 1.0) { hoodGlow = farGlow; return vec4(far, 1.0); }
@@ -271,6 +291,10 @@ vec4 hoodGround(vec2 p, vec2 pL, float urbMask, vec3 grass, vec3 dark, float px)
   }
   if (!park && !apt && de < ${SW}) glow += lamp * 0.15 * (1.0 - smoothstep(0.0, 6.0, de + 4.0));
   if (apt && de < ${SW} + 2.0) glow += lamp * 0.22;
+  // [Visual pass 2 — pushed harder] foreground lots (px < 7) were still hard-edged dice in
+  // the air shot: run the near colour through the same district tint + canopy patches as the
+  // far field so the quilt breaks at every range in the frame, not just near the horizon.
+  if (!park && !apt) { c *= (0.88 + 0.24 * dtn) * vec3(1.0 + (dtn - 0.5) * 0.16, 1.0, 1.0 - (dtn - 0.5) * 0.12); float canN = smoothstep(0.50, 0.80, fbm5(p / 680.0 + 3.0)); c = mix(c, dark * 1.18, canN * 0.20); }
   hoodGlow = mix(glow, farGlow, k); return vec4(mix(c, far, k), 1.0);
 }`;
 // terrain shader uniforms for HOOD_GLSL (call after setHood)

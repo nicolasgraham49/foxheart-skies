@@ -441,8 +441,11 @@ export function buildAirport(apt, opts) {
     // parked fleet: one InstancedMesh trio (body / livery parts / glass) per airframe variant;
     // per-instance colours carry the fictional livery — body tint over the vertex colours,
     // fin colour over the livery parts. Glass shares the night-glow material from ac-traffic.
-    const bm = sharedMats?.parkBody || atmos(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.15 }));
-    const fm = sharedMats?.parkFin || atmos(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4, metalness: 0.1, side: THREE.DoubleSide }));
+    // [Visual pass 2] parked fleet was the same matte recipe as the GSE (roughness 0.4, no
+    // env push): airliner paint is glossy — drop roughness, raise metalness a touch and let
+    // the PMREM sky reflect, so parked jets read as painted aluminium, not clay models.
+    const bm = sharedMats?.parkBody || atmos(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.22, metalness: 0.3, envMapIntensity: 1.8 })); // [Visual pass 2 — pushed harder] env 1.45 -> 1.8
+    const fm = sharedMats?.parkFin || atmos(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.24, metalness: 0.25, side: THREE.DoubleSide, envMapIntensity: 1.6 }));
     const gm = trafficGlassMaterial();
     const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), Pv = new THREE.Vector3(), C = new THREE.Color();
     const byVar = new Map(); for (const p of parked) { const a = byVar.get(p.var); if (a) a.push(p); else byVar.set(p.var, [p]); }
