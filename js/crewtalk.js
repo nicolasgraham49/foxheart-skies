@@ -17,6 +17,11 @@
 // The marshaller's on-foot windows are brief by the existing choreography (he
 // works while the captain is flying: guiding in, and the pushback send-off) —
 // his lines exist for those windows and he is named in the interphone calls.
+// [RAMP LIFE Phase 2] At KTPA Stand 7 only, crew7.js layers memory on top:
+// the home crew remember the captain (visits, absence, last landing, tier)
+// and slot 15 — June Calloway, the standby agent — joins the roster. Away
+// from Stand 7 crew7 is inert and every line below speaks exactly as before.
+import * as Crew7 from './crew7.js';
 
 // ---------------------------------------------------------------- the roster
 // src: 'proxy' = the three Object3D proxies on GroundCrew (headset/wing/marsh),
@@ -37,6 +42,7 @@ const PEOPLE = [
   { id: 'rosa', slot: 12, src: 'slot', name: 'Rosa Jimenez', role: 'Cabin cleaning' },
   { id: 'ken', slot: 13, src: 'slot', name: 'Ken Watanabe', role: 'Cabin cleaning' },
   { id: 'dana', slot: 14, src: 'slot', name: 'Dana Whitfield', role: 'Ramp lead' },
+  { id: 'june', slot: 15, src: 'slot', name: 'June Calloway', role: 'Standby agent · Stand 7' }, // [RAMP LIFE Phase 2] visible only at the home stand (crew7.js places her)
 ];
 
 // ---------------------------------------------------------------- the lines
@@ -200,6 +206,14 @@ const LINES = {
       { c: ["Dana, ramp lead. This stand runs on coffee and checklists, in that order."] },
     ],
   },
+  june: {
+    greet: [
+      { c: ["June Calloway, standby agent. First face of Stand 7, at your service, Captain."] },
+    ],
+    default: [
+      { c: ["June. I'm always right here."] },
+    ],
+  },
 };
 
 // The interphone beats (cockpit surface; speaker is always Ray on the headset).
@@ -226,7 +240,7 @@ const S = {
 };
 
 export function reset() {
-  closeCard(); closeIphone();
+  closeCard(); closeIphone(); Crew7.resetSession(); // [RAMP LIFE Phase 2] a new flight re-reads the Stand 7 memory
   S.near = null; S.counts = {}; S.beats = {}; S.prevState = 'off'; S.pushClock = 0; S.lastBeat = null;
   if (S.foot) S.foot.crewPrompt = null;
 }
@@ -259,6 +273,7 @@ function phaseOf(crew, id) {
     case 'sara': return 'water';
     case 'eddie': return 'train';
     case 'rosa': case 'ken': return 'cleaning';
+    case 'june': return 'greet';
     default: return 'default';
   }
 }
@@ -294,7 +309,7 @@ function showTalk(person, crew) {
   const book = LINES[person.id] || {};
   const variants = book[person.phase] && book[person.phase].length ? book[person.phase] : (book.default || [{ c: ["…" ] }]);
   const n = S.counts[person.id] || 0; S.counts[person.id] = n + 1;
-  const ex = variants[n % variants.length];
+  const ex = Crew7.lineFor(person) || variants[n % variants.length]; // [RAMP LIFE Phase 2] memory lines at Stand 7, generic everywhere else
   const fill = s => s.replace('{status}', standStatus(crew));
   const el = cardShell('talkCard', 316);
   el.innerHTML = '<div style="background:#0d2b4c;color:#fff;padding:7px 12px;font-weight:700;letter-spacing:.06em">' + esc(person.name.toUpperCase()) + ' <span style="float:right;font-weight:400;color:#e8a35c">' + esc(person.role) + '</span></div>'
@@ -318,7 +333,7 @@ function showBeat(key) {
     document.body.appendChild(el);
   }
   el.innerHTML = '<div style="background:#0d2b4c;color:#fff;padding:7px 12px;font-weight:700;letter-spacing:.06em">🎧 ' + B.title + ' <span style="float:right;font-weight:400;color:#9fd8f5">RAY DELGADO</span></div>'
-    + B.lines.map(l => '<div style="padding:7px 14px 0">“' + esc(l) + '”</div>').join('');
+    + (Crew7.beatLines(key) || B.lines).map(l => '<div style="padding:7px 14px 0">“' + esc(l) + '”</div>').join(''); // [RAMP LIFE Phase 2] home-stand beat variants
   S.iphone = el;
   requestAnimationFrame(() => { el.style.opacity = '1'; });
 }
@@ -330,6 +345,7 @@ export function frame(dt, env) {
   if (!env) return;
   const crew = env.crew; S.crew = crew || S.crew; S.foot = env.foot || S.foot;
   if (!crew) return;
+  Crew7.frame(env); // [RAMP LIFE Phase 2] Stand 7 memory session + June's placement (inert away from home)
   const gs = crew.state;
   // ---- interphone beats: watch the GroundCrew state machine.
   // Beat firing is level-based with catch-up, not edge-only: on a slow
@@ -411,6 +427,7 @@ export function state() {
     iphoneText: ic ? ic.textContent.replace(/\s+/g, ' ').trim() : null,
     beats: { ...S.beats }, counts: { ...S.counts },
     services: S.crew && S.crew.services ? S.crew.services().map(s => ({ id: s.id, state: s.state })) : [],
+    crew7: Crew7.state(), // [RAMP LIFE Phase 2] home-stand memory readout
     turnT: S.crew && S.crew.turn ? +S.crew.turn.t.toFixed(1) : null,
   };
 }
