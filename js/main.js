@@ -34,6 +34,7 @@ import { NavPlan, fmtEte, fmtClock } from './navmap.js';
 import { Music, moodFor } from './music.js';
 import * as Stories from './stories.js';
 import * as CrewTalk from './crewtalk.js';
+import * as CrewVoice from './crewvoice.js'; // [RAMP LIFE Phase 3] spoken ramp voices + ambience
 import * as Charter from './charter.js';
 import * as Walkaround from './walkaround.js';
 import * as StairsBus from './stairsbus.js'; // [Stairs + bus] PJ-1 charter ops: stair truck + apron bus, no jet bridge
@@ -185,14 +186,15 @@ const aids = new LandingAids(scene); // PAPI lights beside the touchdown zone
 const pa = new PA(audio);
 // one speech queue for PA, ATC, ATIS, chatter and callouts, with subtitles and a PA-live indicator
 const speech = new Speech(); atc.speech = speech; pa.speech = speech; audio.speech = speech;
+CrewVoice.init({ speech, audio, muted: () => settings.voice === false }); // [RAMP LIFE Phase 3] crew voices ride the shared speech queue (never over PA/ATC); the global voice toggle mutes them too
 let subT = null;
 speech.on((ev, it) => {
   if (it && it.channel === 'pa') { if (ev === 'start') music.duck(true); else if (ev === 'end' || ev === 'silent') music.duck(false); } // music dips under cabin announcements
   if (ev === 'start' && it && it.channel === 'atc' && /· FO/.test(it.o.who || '')) foGesture(foGestureFor(it.o.display || it.o.text)); // the FO sets what he reads back
   const el = $('#subs'); if (!el) return;
-  if (ev === 'start' && it.channel !== 'gpws') { el.className = it.channel === 'pa' ? 'pa' : (it.channel === 'chatter' || it.channel === 'atis') ? 'oth' : ''; el.innerHTML = `<b>${esc(it.o.who || '')}</b>${esc(it.o.display || it.o.text || '')}`; el.style.opacity = 1; clearTimeout(subT);
+  if (ev === 'start' && it.channel !== 'gpws' && it.channel !== 'ramp') { el.className = it.channel === 'pa' ? 'pa' : (it.channel === 'chatter' || it.channel === 'atis') ? 'oth' : ''; el.innerHTML = `<b>${esc(it.o.who || '')}</b>${esc(it.o.display || it.o.text || '')}`; el.style.opacity = 1; clearTimeout(subT);
     if (!speech.canSpeak() && !W.speechNote && it.o.mute !== true) { W.speechNote = true; toast('No speech voice is available in this browser, so announcements and ATC are shown as subtitles.', 7000); } }
-  if (ev === 'end' && it.channel !== 'gpws') { clearTimeout(subT); subT = setTimeout(() => { if (!speech.cur || speech.cur.channel === 'gpws') el.style.opacity = 0; }, 1800); }
+  if (ev === 'end' && it.channel !== 'gpws' && it.channel !== 'ramp') { clearTimeout(subT); subT = setTimeout(() => { if (!speech.cur || speech.cur.channel === 'gpws') el.style.opacity = 0; }, 1800); }
   if (ev === 'silent' && !W.speechNote) { W.speechNote = true; toast('Speech is silent in this browser, so announcements and ATC are shown as subtitles.', 7000); }
   const live = $('#paLive'); if (live) live.hidden = !speech.busyWith('pa');
 });
@@ -2505,6 +2507,9 @@ function buildMenu() {
   $('#vCtlTest').onclick = () => { audio.start(); atc.o = atc.o || { ctx: atcCtx, dep: World.byIcao.get('KTPA'), arr: World.byIcao.get('KMIA'), depEnd: airportGeometry(World.byIcao.get('KTPA')).ends[0] }; atc.say('TWR', { d: 'Foxheart 412, Tampa Tower, wind 210 at 8, runway 19 right, cleared for takeoff.', s: 'Foxheart four one two, Tampa Tower, wind two one zero at eight, runway one niner right, cleared for takeoff.' }); };
   $('#vPilotTest').onclick = () => { audio.start(); atc.o = atc.o || { ctx: atcCtx, dep: World.byIcao.get('KTPA'), arr: World.byIcao.get('KMIA'), depEnd: airportGeometry(World.byIcao.get('KTPA')).ends[0] }; atc.say('ME', atc.pilotTestLine(atc.dep || atc.o.dep)); };
   { const co = $('#chatterOn'); if (co) { co.checked = settings.chatter !== false; co.onchange = () => { settings.chatter = co.checked; atc.chatterOn = settings.chatter; store.set('settings', settings); }; } atc.chatterOn = settings.chatter !== false; }
+  { const cv = $('#crewVoice'), cvv = $('#crewVoiceVol'); // [RAMP LIFE Phase 3] spoken-ramp toggle + volume (persisted by crewvoice.js)
+    if (cv) { cv.checked = CrewVoice.config().on; cv.onchange = () => CrewVoice.setOn(cv.checked); }
+    if (cvv) { cvv.value = CrewVoice.config().vol; cvv.oninput = () => CrewVoice.setVol(+cvv.value); } }
   $('#clearLog').onclick = () => { if ($('#clearLog').dataset.armed) { store.set('log', []); store.set('best', {}); renderLog(); $('#clearLog').textContent = 'Clear logbook'; delete $('#clearLog').dataset.armed; } else { $('#clearLog').dataset.armed = 1; $('#clearLog').textContent = 'Click again to clear'; } };
   const keysHtml = KEYS.map(([k, d]) => `<div><span>${d}</span><span>${k.split(' ').map(x => `<kbd>${x}</kbd>`).join(' ')}</span></div>`).join('');
   $('#keysA').innerHTML = keysHtml; $('#keysB').innerHTML = keysHtml;
