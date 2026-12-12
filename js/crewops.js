@@ -643,7 +643,10 @@ export function apply(crew, dt) {
 
   // ---- organic triggers
   if (parked && !env.hold && !S.hold) {
-    if (env.wx === 'rain' && !S.holdDone && S.holdRolled) {
+    if (env.ts && !S.holdDone) { // [Real Weather] a real thunderstorm over the field holds the ramp — no dice roll, the sky already decided
+      S.rainT += dt;
+      if (S.rainT > 8) beginHold(env, 0, false);
+    } else if (env.wx === 'rain' && !S.holdDone && S.holdRolled) {
       S.rainT += dt;
       if (S.rainT > 50) beginHold(env, 0, false);
     }
