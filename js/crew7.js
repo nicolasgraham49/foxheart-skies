@@ -58,14 +58,16 @@ const isHard = l => !!l && (l.score < 55 || l.fpm >= 600 || !!l.damage); // D / 
 
 function todBand(tod) {
   if (tod == null) return 'day';
-  if (tod < 420) return 'early';       // before 07:00
+  if (tod < 300) return 'deepnight';   // [Real Time] midnight quiet, before 05:00
+  if (tod < 420) return 'early';       // before 07:00 — sleepy crew
   if (tod < 720) return 'morning';
   if (tod < 1020) return 'afternoon';
   if (tod < 1140) return 'golden';     // 17:00–19:00
   if (tod < 1260) return 'evening';
-  return 'night';
+  if (tod < 1380) return 'night';
+  return 'deepnight';
 }
-const daypart = tod => ({ early: 'Morning', morning: 'Morning', afternoon: 'Afternoon', golden: 'Evening', evening: 'Evening', night: 'Evening', day: 'Hello' })[todBand(tod)];
+const daypart = tod => ({ deepnight: 'Hello', early: 'Morning', morning: 'Morning', afternoon: 'Afternoon', golden: 'Evening', evening: 'Evening', night: 'Evening', day: 'Hello' })[todBand(tod)];
 
 // ------------------------------------------------------------ session lifecycle
 function beginSession(env) {
@@ -91,7 +93,7 @@ function beginSession(env) {
     milestone: counted && [5, 10, 25].includes(m.visits) ? m.visits : 0,
     streak: m.dayStreak || 0, landing: m.lastLanding,
     badDayRef: (m.badDays.last && now - m.badDays.last.at > 12 * 3600000) ? m.badDays.last.kind : null, // [Phase 4] a past bad day June may mention
-    tod: env.tod, wx: env.wx, told: {},
+    tod: env.tod, wx: env.wx, weekday: env.weekday, realTime: !!env.realTime, told: {}, // [Real Time] crew lives in the player's hour
   };
 }
 
@@ -106,7 +108,7 @@ export function frame(env) {
   }
   if ((crew.state === 'parked' || crew.state === 'arrive') && !sess) beginSession(env);
   if (!sess) { if (p15) p15.vis = false; return; }
-  sess.tod = env.tod; sess.wx = env.wx;
+  sess.tod = env.tod; sess.wx = env.wx; sess.weekday = env.weekday; sess.realTime = !!env.realTime;
   if (!sess.kind && crew.turn && crew.turn.mode) {
     sess.kind = crew.turn.mode === 'arr' ? 'arr' : 'dep';
     if (sess.counted) { const m = load(); if (sess.kind === 'arr') m.arrivals++; else m.departures++; save(); }
@@ -141,10 +143,17 @@ function wxRemark() {
     default: return null;
   }
 }
-function todRemark() {
+function todRemark() { // [Real Time] the crew feels the player's actual hour
   switch (todBand(sess.tod)) {
-    case 'early': return "Early one. Coffee's doing the heavy lifting for all of us.";
-    case 'golden': return "Golden hour on Stand 7. Best light in Florida, and it's ours.";
+    case 'deepnight': return "Midnight quiet on Stand 7. Just us, the lead-in line, and the bay breathing.";
+    case 'early': return "Early one. Sleepy crew, strong coffee — coffee's doing the heavy lifting for all of us.";
+    case 'morning': return "Morning shift's got its rhythm already. Stand's awake, Captain.";
+    case 'golden': return sess.weekday === 5
+      ? "Friday evening, golden hour on Stand 7. Best light in Florida, and it's ours."
+      : "Golden hour on Stand 7. Best light in Florida, and it's ours.";
+    case 'evening': return sess.weekday === 5
+      ? "Friday evening on the ramp. Everybody's in a good mood, even the belt loader."
+      : "Evening turn. The field settles down and so do we.";
     case 'night': return "Night shift rules: slower, quieter, everything twice as careful.";
     default: return null;
   }
@@ -217,7 +226,7 @@ export function lineFor(person) {
     if (first) {
       const g = juneGreeting();
       const extra = wxRemark() || todRemark();
-      if (extra && !sess.first) g.c = [...g.c, extra];
+      if (extra) g.c = [...g.c, extra]; // [Real Time] the hour greeting lands even on a first visit
       return g;
     }
     const pool = JUNE_POOL[sess.tier] || JUNE_POOL.stranger;
@@ -226,7 +235,7 @@ export function lineFor(person) {
   }
   if (id === 'dana' && first) {
     const d = danaLine();
-    if (d) { const extra = wxRemark(); if (extra) d.c = [...d.c, extra]; return d; }
+    if (d) { const extra = wxRemark() || todRemark(); if (extra) d.c = [...d.c, extra]; return d; } // [Real Time] Dana feels the hour too
     return null;
   }
   if (id === 'marcus' && !sess.told.marcusLanding) {

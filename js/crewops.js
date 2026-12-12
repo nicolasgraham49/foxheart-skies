@@ -675,6 +675,7 @@ export function apply(crew, dt) {
   if (S.cardAt && performance.now() - S.cardAt > 30000 && !S.hold && !S.clear && !S.medical && !S.deice) { closeCard(); S.cardAt = 0; } // brief stays up while its event is live
 }
 
+export function holdActive() { return !!S.hold; } // [RAMP LIFE Phase 5] cheap lightning flag for neighbours
 export function state() {
   const el = document.getElementById('opsCard');
   return {

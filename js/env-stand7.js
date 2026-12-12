@@ -12,11 +12,10 @@
 // Signed laws honoured here: No Dead Air (Ray nudges after 45 s without a decision —
 // a line, never a penalty), the walk-around is never timed or mentioned, nothing is
 // scored, pushback stays the captain's free choice at any moment (forgiveness).
-// Neighbour stands 6 and 8 carry frozen-phase theatre: posed GSE around the scenery
-// fleet, zero per-frame cost. Stand 7's own corner is dressed from the existing kit:
+// Neighbour stands 6 and 8 run living turns (neighbours.js, RAMP LIFE Phase 5). Stand 7's own corner is dressed from the existing kit:
 // a ULD rack row, a spare GPU, and the fox on the lead-in line.
 import * as THREE from 'three';
-import { makeVehicle, POSE, gpuUnit, coneGeometry, gseMats, uldMeshes, T } from './env-gse.js';
+import { makeVehicle, gpuUnit, coneGeometry, gseMats, uldMeshes, T } from './env-gse.js';
 import { TYPES } from './ac-types.js';
 
 export const HOME_ICAO = 'KTPA', HOME_GATE = '7';
@@ -144,7 +143,7 @@ export class Stand7 {
     this.active = true; this.closed = false; this.seqDone = false; this.t = 0; this.lastAction = 0; this.queue = []; this._dispatchedOnce = false; this.fees = 0;
     for (const id in this.svc) Object.assign(this.svc[id], { st: 'away', held: false, paused: false, recalling: false, workT: 0, external: false, alt: false, offered: false, offerT: 0 });
     this._q('banner').hidden = true;
-    if (standB && stand && this.scene && this.ground) { this._buildCorner(standB, stand); this._buildNeighbours(standB, stand); }
+    if (standB && stand && this.scene && this.ground) { this._buildCorner(standB, stand); } // [RAMP LIFE Phase 5] neighbour stands are alive now (neighbours.js) — frozen theatre retired
     const g = LINES.greet(tod); this.say(g); this.toast(LEAD_NAME + ': ' + g, 7000);
     if (!onFoot) this.toggle(true); else this.toggle(false);
     this.refresh();
@@ -331,28 +330,5 @@ export class Stand7 {
     const dolly = makeVehicle('dolly'); dolly.obj.position.set(25.2, 0, 1.5); dolly.obj.rotation.y = Math.PI / 2; g.add(dolly.obj);
     this._cones(g, D, 4).position.set(23.6, 0, 3.2);
     this.scene.add(g); this._dress.push(g);
-  }
-  _buildNeighbours(standB, stand) {
-    const { G, D } = foxSpec(); const stands = standB.b.stands; const idx = stands.indexOf(stand);
-    const mk = (nst, phase) => {
-      if (!nst) return; const f = this._frame(standB, nst);
-      const g = new THREE.Group(); g.name = 'stand7-neighbour'; g.position.set(f.x, this.ground(f.x, f.z).h, f.z); g.rotation.y = f.yaw;
-      const s = nst.parkS || 1, hAC = 3.6 * s, hDoor = hAC - 0.55, hCargo = hAC - 1.55;
-      const put = (v, x, z, yaw) => { v.obj.position.set(x, 0, z); v.obj.rotation.y = yaw; g.add(v.obj); };
-      if (phase === 'A') { // fuelling + loading, mid-turn
-        const fv = makeVehicle('fuel'); put(fv, G.fuelX, G.fuelz, 0); POSE.fuel(fv, 1, hAC - 1.7);
-        const bv = makeVehicle('belt'); const tip = POSE.beltTip(bv, hCargo); put(bv, 1.55 - tip.z, G.belt1z, Math.PI / 2); bv.boom.rotation.x = 0.02 + (tip.phi - 0.02);
-        const gpu = gpuUnit(); gpu.position.set(4.2, 0, D.noseGearZ - 3.9); gpu.rotation.y = 0.4; g.add(gpu);
-      } else { // catering up, loader up, train waiting — a turn paused in amber
-        const cv = makeVehicle('cat'); put(cv, G.catX, G.doorR1z, Math.PI / 2); POSE.cat(cv, 1, hDoor, 0);
-        const lv = makeVehicle('cont'); put(lv, G.contX, G.contz, Math.PI / 2); POSE.cont(lv, 1, hCargo);
-        const tug = makeVehicle('btug'); put(tug, 12.8, G.trainz, 0);
-        [3.95, 8.15].forEach(off => { const c = makeVehicle('cart'); put(c, 12.8, G.trainz + off, 0); });
-        const d = makeVehicle('dolly'); put(d, 12.8, G.trainz + 12.55, 0);
-      }
-      this._cones(g, D, 6);
-      this.scene.add(g); this._dress.push(g);
-    };
-    mk(stands[idx - 1], 'A'); mk(stands[idx + 1], 'B');
   }
 }
