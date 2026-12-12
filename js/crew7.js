@@ -93,7 +93,7 @@ function beginSession(env) {
     milestone: counted && [5, 10, 25].includes(m.visits) ? m.visits : 0,
     streak: m.dayStreak || 0, landing: m.lastLanding,
     badDayRef: (m.badDays.last && now - m.badDays.last.at > 12 * 3600000) ? m.badDays.last.kind : null, // [Phase 4] a past bad day June may mention
-    tod: env.tod, wx: env.wx, weekday: env.weekday, realTime: !!env.realTime, told: {}, // [Real Time] crew lives in the player's hour
+    tod: env.tod, wx: env.wx, weekday: env.weekday, realTime: !!env.realTime, realWx: env.realWx || null, told: {}, // [Real Time] crew lives in the player's hour; [Real Weather] and the airport's actual sky
   };
 }
 
@@ -108,7 +108,7 @@ export function frame(env) {
   }
   if ((crew.state === 'parked' || crew.state === 'arrive') && !sess) beginSession(env);
   if (!sess) { if (p15) p15.vis = false; return; }
-  sess.tod = env.tod; sess.wx = env.wx; sess.weekday = env.weekday; sess.realTime = !!env.realTime;
+  sess.tod = env.tod; sess.wx = env.wx; sess.weekday = env.weekday; sess.realTime = !!env.realTime; sess.realWx = env.realWx || null;
   if (!sess.kind && crew.turn && crew.turn.mode) {
     sess.kind = crew.turn.mode === 'arr' ? 'arr' : 'dep';
     if (sess.counted) { const m = load(); if (sess.kind === 'arr') m.arrivals++; else m.departures++; save(); }
@@ -135,6 +135,21 @@ export function frame(env) {
 // Every exchange: { c: [crew lines], y: captain reply?, c2: [closer] } — the
 // crewtalk idiom. {status} is filled by crewtalk (Dana's live stand status).
 function wxRemark() {
+  const rw = sess.realWx; // [Real Weather] June names the actual sky over Tampa
+  if (rw) {
+    if (rw.ts) return "Real thunderstorm over the field, Captain — that's Tampa's actual sky up there. We hold when it says hold.";
+    if (rw.tempC != null && rw.tempC <= 2) return "It's genuinely " + rw.tempC + " degrees out here, Captain. Tampa is not built for this and neither am I.";
+    switch (rw.kind) {
+      case 'rain': return "That's real Tampa rain, Captain — same rain on your window is on my cap. Mind the painted lines.";
+      case 'snow': return "Actual snow. In Tampa. I checked the sky twice and it checked back.";
+      case 'fog': return "Real fog on the field today. We can hear the airport better than we can see it.";
+      case 'overcast': return "Grey one over the bay today — that's the real sky doing that, not us.";
+      case 'clear': return rw.windKt != null && rw.windKt >= 15
+        ? "Clear and blowing " + rw.windKt + " knots for real today, Captain. Hold onto your hat; mine's fox-orange and aerodynamic."
+        : "Clear over Tampa for real today, Captain. Stand 7 under an honest sky.";
+      case 'scattered': return "Scattered clouds over the bay — the real ones. Tampa's showing off a little.";
+    }
+  }
   switch (sess.wx) {
     case 'rain': return "Tampa rain doing its thing. Mind the painted lines — they're skating rinks wet.";
     case 'snow': return "Snow. In Tampa. I checked twice. The stand's ploughed and we're all pretending this is normal.";
