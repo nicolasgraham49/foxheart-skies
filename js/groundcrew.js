@@ -9,6 +9,7 @@ import { atmos } from './sky.js';
 import { DIM } from './aircraft.js';
 import { RampCrew, pushTug, gpuUnit, coneGeometry, chockGeometry, gseMats, hoseMesh } from './env-gse.js';
 import { Turnaround } from './env-turnaround.js';
+import * as CrewOps from './crewops.js'; // [RAMP LIFE Phase 4] bad-day reactions override crew poses between turnaround and commit
 import { currentType } from './ac-types.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -121,7 +122,7 @@ export class GroundCrew {
     this.tugFrom = this.gp(ac, 6, DIM.noseGearZ - 14, this.ground); this.tugYaw = this.acYaw(ac) + Math.PI * 0.5; this.turn.prep(); }
   release() { if (this.state === 'pushing' || this.state === 'prep') { this.state = 'release'; this.t = 0; this.bar.visible = false; } }
   clear() { this.state = 'off'; this.g.visible = false; this.turn.clear(); }
-  update(dt, ac, fdm, ground) { this.fdm = fdm; if (this.state === 'off') return; this._step(dt, ac, fdm, ground); if (this.state !== 'off') { this.turn.update(dt); this.commit(); } }
+  update(dt, ac, fdm, ground) { this.fdm = fdm; if (this.state === 'off') return; this._step(dt, ac, fdm, ground); if (this.state !== 'off') { this.turn.update(this.opsHold ? 0 : dt); CrewOps.apply(this, dt); this.commit(); } } // [RAMP LIFE Phase 4] opsHold: lightning hold freezes the turnaround clock (crewops.js)
   _step(dt, ac, fdm, ground) {
     this.t += dt; const t = this.t; ground = ground || this.ground; this.ground = ground;
     const nz = DIM.noseGearZ, yaw = this.acYaw(ac);
