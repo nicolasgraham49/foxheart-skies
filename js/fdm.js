@@ -46,7 +46,7 @@ export class FDM {
     this.gearDown = o.gear ?? true; this.gearPos = this.gearDown ? 1 : 0;
     this.speedbrake = 0; this.groundSpoilers = 0; this.spoilersArmed = true; this.reverser = 0; this.revCmd = false;
     this.brake = 0; this.parkBrake = o.parkBrake ?? false; this.autobrake = 0; this.steer = 0; this.trim = 0; this.ih = 0;
-    this.cgCm = 0; this.burnFactor = 1; // [Home Field 1b] the signed load sheet writes here: a constant pitch-moment coefficient from the load's CG offset, and the trim-drag fuel factor. Standard load = 0 / 1, exactly as before.
+    this.cgCm = 0; this.burnFactor = 1; this.ice = 0; // [RAMP LIFE Phase 4] rime accretion 0..1, written by crewops; aero penalty below // [Home Field 1b] the signed load sheet writes here: a constant pitch-moment coefficient from the load's CG offset, and the trim-drag fuel factor. Standard load = 0 / 1, exactly as before.
     this.in = { pitch: 0, roll: 0, yaw: 0 };
     this.de = 0; this.da = 0; this.dr = 0; this.qInt = 0; this.gammaHold = null; this.phiHold = 0; this.pitchHold = null;
     this.onGround = !!o.onGround; this.wow = [false, false, false]; this.airTime = this.onGround ? 0 : 100; this.gndTime = 0;
@@ -95,15 +95,15 @@ export class FDM {
     if (!(this.gearDown && fl.gearJam && !(fl.gravity && fl.gearJam < 2))) this.gearPos = clamp(this.gearPos + (this.gearDown ? 1 : -1) * dt / (fl.gravity && this.gearDown ? 22 : 9), 0, 1);
     const ff = this.flapPos; // interpolate config
     const fi = FLAPS.reduce((b, f, i) => Math.abs(f.flap - ff) < Math.abs(FLAPS[b].flap - ff) ? i : b, 0);
-    const dCL = this.interp('dCL', ff), dCD = this.interp('dCD', ff), aS = this.interp('aS', ff) * D2R;
+    const dCL = this.interp('dCL', ff), dCD = this.interp('dCD', ff), aS = (this.interp('aS', ff) - (this.ice || 0) * 4) * D2R; // [Phase 4] ice lowers the stall angle
     // aerodynamics
     const spoil = Math.max(this.speedbrake * 0.5, this.groundSpoilers) * (this.fail.hyd ? 0.55 : 1);
     let CL0 = 0.22 + dCL - 0.45 * spoil, CLa = 5.2;
     let CL;
     if (alpha < aS) CL = CL0 + CLa * alpha; else { const clmax = CL0 + CLa * aS; CL = Math.max(0.55, clmax - (alpha - aS) * 3.2); }
     if (alpha < -0.2) CL = CL0 + CLa * -0.2 + (alpha + 0.2) * 1.5;
-    const ge = agl < B ? 1 + 0.12 * (1 - agl / B) : 1; CL *= ge;
-    let CD = 0.021 + 0.043 * CL * CL / ge + dCD + 0.019 * this.gearPos + 0.07 * spoil + (mach > 0.77 ? 2.5 * (mach - 0.77) ** 2 : 0);
+    const ge = agl < B ? 1 + 0.12 * (1 - agl / B) : 1; CL *= ge * (1 - 0.35 * (this.ice || 0)); // [Phase 4] rime steals lift — sluggish climb, earlier buffet, never a hard block
+    let CD = 0.021 + 0.03 * (this.ice || 0) + 0.043 * CL * CL / ge + dCD + 0.019 * this.gearPos + 0.07 * spoil + (mach > 0.77 ? 2.5 * (mach - 0.77) ** 2 : 0); // [Phase 4] + ice drag
     if (alpha > aS) CD += 0.6 * (alpha - aS);
     this.stall = alpha > aS - 1.2 * D2R ? clamp((alpha - (aS - 1.2 * D2R)) / (3 * D2R), 0, 1) : 0;
     const lift = qbar * S * CL, drag = qbar * S * CD;

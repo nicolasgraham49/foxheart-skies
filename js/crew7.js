@@ -29,11 +29,19 @@ let sess = null;  // this stand session's context, or null away from home
 function load() {
   if (mem) return mem;
   try { mem = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { mem = null; }
-  if (!mem || typeof mem !== 'object') mem = { v: 1, visits: 0, arrivals: 0, departures: 0, firstVisit: null, lastVisit: null, dayStreak: 0, lastDay: null, lastLanding: null };
+  if (!mem || typeof mem !== 'object') mem = { v: 1, visits: 0, arrivals: 0, departures: 0, firstVisit: null, lastVisit: null, dayStreak: 0, lastDay: null, lastLanding: null, badDays: null };
+  if (!mem.badDays || typeof mem.badDays !== 'object') mem.badDays = { lightning: 0, medical: 0, deice: 0, last: null }; // [RAMP LIFE Phase 4] bad days survived together at Stand 7
   return mem;
 }
 function save() { try { localStorage.setItem(KEY, JSON.stringify(mem)); } catch (e) { } }
 export function resetSession() { sess = null; mem = null; } // new flight: re-read memory (also lets the harness seed between starts)
+
+// [RAMP LIFE Phase 4] crewops records a bad day at the home stand; June may
+// mention it on a LATER visit (never the same session — that day is today).
+export function recordBadDay(kind) {
+  const m = load(); if (!m.badDays[kind] && m.badDays[kind] !== 0) return;
+  m.badDays[kind]++; m.badDays.last = { kind, at: Date.now() }; save();
+}
 
 function tierOf(visits) { return visits >= 10 ? 'family' : visits >= 3 ? 'regular' : 'stranger'; }
 
@@ -82,6 +90,7 @@ function beginSession(env) {
     first: m.visits <= 1, absenceDays: counted ? gapDays : null,
     milestone: counted && [5, 10, 25].includes(m.visits) ? m.visits : 0,
     streak: m.dayStreak || 0, landing: m.lastLanding,
+    badDayRef: (m.badDays.last && now - m.badDays.last.at > 12 * 3600000) ? m.badDays.last.kind : null, // [Phase 4] a past bad day June may mention
     tod: env.tod, wx: env.wx, told: {},
   };
 }
@@ -107,7 +116,8 @@ export function frame(env) {
   // waves from the stand edge at release. Placed in the turnaround's stand
   // frame exactly like Dana (env-turnaround.js), so she rides the aircraft
   // transform at any parking heading.
-  if (p15) {
+  if (p15 && crew.opsJune) { /* [RAMP LIFE Phase 4] bad-day ops owns June right now (clearing / cover / door) — do not re-place her */ }
+  else if (p15) {
     const T = crew.turn;
     const show = !!T && !!T.mode && (crew.state === 'parked' || crew.state === 'release');
     p15.vis = show;
@@ -145,6 +155,12 @@ function juneGreeting() {
   const hi = daypart(sess.tod) + ', Captain.';
   if (sess.milestone) return { c: [hi + " June Calloway — standby agent, professional first face of Stand 7.", "Do you know this is visit number " + sess.milestone + " to this stand? I keep count. Somebody on this ramp has to."], y: sess.milestone + " already? Time flies.", c2: ["It does when the company's good. Here's to the next " + sess.milestone + "."] };
   if (sess.absenceDays != null && sess.absenceDays > 7) return { c: [hi + " Well, look who remembered where home is.", "It's been " + awayWords(sess.absenceDays) + ", Captain. We kept your stand. Ray checked the lead-in line twice a day like it owed him money."], y: "I missed this place, June.", c2: ["It missed you back. Welcome home — properly home."] };
+  if (sess.badDayRef && !sess.first) { const ref = {
+      lightning: "No lightning today, Captain. We checked. Twice.",
+      medical: "Quiet stand today, Captain. After that medical call last time, quiet feels like a gift.",
+      deice: "No de-ice rig today, Captain. The wing's staying its natural colour.",
+    }[sess.badDayRef];
+    if (ref) return { c: [hi, ref, sess.tier === 'family' ? "Stand 7's finest, back where he belongs." : "Good to see you back on your stand."], y: "June. Always first.", c2: ["Always. Bad days included — especially bad days."] }; }
   if (sess.first) return { c: [hi + " June Calloway. I'm the standby agent — which mostly means I'm the first face you see and the last one waving.", "This is Stand 7, your stand. The crew's good people. Give it a few visits and they'll be your people."], y: "Good to meet you, June.", c2: ["Likewise, Captain. I'll be right here — I'm always right here."] };
   if (sess.tier === 'family') return { c: [hi, "Stand 7's finest captain, back where he belongs. The fox on the lead-in line missed you."], y: "June. Always first.", c2: ["Always. Somebody has to make sure you feel expected."] };
   if (sess.tier === 'regular') return { c: [hi + " Back again — good.", sess.streak >= 3 ? "That's " + sess.streak + " days in a row you've come through here. You're becoming furniture, Captain. The good kind." : "You're getting to be a regular face around here, Captain. It suits the stand."] };
@@ -254,5 +270,6 @@ export function state() {
     milestone: sess ? sess.milestone : 0, first: sess ? sess.first : null,
     kind: sess ? sess.kind : null,
     lastLanding: m.lastLanding ? { grade: m.lastLanding.grade, score: m.lastLanding.score, fpm: m.lastLanding.fpm, apt: m.lastLanding.apt } : null,
+    badDays: { ...m.badDays, last: m.badDays.last ? { ...m.badDays.last } : null }, // [RAMP LIFE Phase 4]
   };
 }
