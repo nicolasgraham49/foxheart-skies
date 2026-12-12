@@ -34,7 +34,9 @@ import { NavPlan, fmtEte, fmtClock } from './navmap.js';
 import { Music, moodFor } from './music.js';
 import * as Stories from './stories.js';
 import * as CrewTalk from './crewtalk.js';
+import * as Neighbours from './neighbours.js'; // [RAMP LIFE Phase 5] living airport: neighbour turns at KTPA stands 6/8
 import * as CrewVoice from './crewvoice.js'; // [RAMP LIFE Phase 3] spoken ramp voices + ambience
+import * as RealTime from './realtime.js'; // [Real Time] sim clock follows the player's clock
 import * as Charter from './charter.js';
 import * as Walkaround from './walkaround.js';
 import * as StairsBus from './stairsbus.js'; // [Stairs + bus] PJ-1 charter ops: stair truck + apron bus, no jet bridge
@@ -309,7 +311,7 @@ const airportsRoot = new THREE.Group(); scene.add(airportsRoot);
 const blobTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d'); const g = x.createRadialGradient(64, 64, 4, 64, 64, 62); g.addColorStop(0, 'rgba(0,0,0,0.55)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, 128, 128); return new THREE.CanvasTexture(c); })();
 const blob = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false })); blob.renderOrder = 4; scene.add(blob);
 
-const W = { geo: new Geo(0, 0), apt: null, built: [], primary: null, ils: null, end: null, mode: 'free', cfg: null, tod: 1080, wx: 'clear', wind: new THREE.Vector3(), windFrom: 270, windKt: 6, gust: 0, wet: { value: 0 }, route: null, navs: [], timeAccel: 1, paused: false, view: 'chase', simTime: 0, lastTD: null, scored: false, started: false, menuMode: true };
+const W = { geo: new Geo(0, 0), apt: null, built: [], primary: null, ils: null, end: null, mode: 'free', cfg: null, tod: 1080, realTime: false, wx: 'clear', wind: new THREE.Vector3(), windFrom: 270, windKt: 6, gust: 0, wet: { value: 0 }, route: null, navs: [], timeAccel: 1, paused: false, view: 'chase', simTime: 0, lastTD: null, scored: false, started: false, menuMode: true };
 const nav = new NavPlan(); // flight plan for the map + HUD strip (navmap.js); a future divert pass calls nav.setDivert(apt)
 
 // ---------------------------------------------------------------- world construction
@@ -489,6 +491,20 @@ function setTimeOfDay(min) {
   const ll = W.geo.toLatLon(fdm.pos.x, fdm.pos.z); const s = sunPosition(ll.lat, ll.lon, TODAY, W.tod, tzFor(A));
   sky.setSun(s.elev, s.az); W.sun = s;
 }
+// [Real Time] the player's clock drives W.tod (device timezone; see
+// realtime.js). Authored flights (challenge/route/charter, explicit cfg.tod)
+// keep their written hour; free flight + menu follow the player when the
+// preference is on. Toggling on mid-flight syncs immediately; toggling off
+// freezes the clock where it stands and hands the hour back to the slider.
+function syncRealTimeUI() {
+  const cb = $('#realTime'); if (cb) cb.checked = RealTime.isOn();
+  const t = $('#tod'); if (t) { t.disabled = RealTime.isOn(); if (RealTime.isOn()) { t.value = Math.round(RealTime.nowMinutes() / 5) * 5; const v = $('#todv'); if (v) v.textContent = 'Real time ' + fmtTime(RealTime.nowMinutes()); } }
+}
+function applyRealTime(on) {
+  RealTime.setOn(on); W.realTime = !!on; W._rtT = 0;
+  if (on) setTimeOfDay(RealTime.nowMinutes());
+  syncRealTimeUI();
+}
 function setWeather(kind, dirFrom, kt, gust) {
   W.wx = kind; W.windFrom = dirFrom ?? W.windFrom; W.windKt = kt ?? W.windKt; sky.setWeather(kind, { from: W.windFrom, kt: W.windKt }); W.gust = gust ? Math.max(2, W.windKt * KT * 0.35) : (kind === 'rain' ? 2 : 0);
   const a = W.windFrom * D2R; W.wind.set(-Math.sin(a), 0, Math.cos(a)).multiplyScalar(W.windKt * KT);
@@ -562,7 +578,8 @@ async function startFlight(cfg) {
   }
   if (cfg.start !== 'route') { W.route = null; }
   fdm.ap.autoConfig = cfg.start === 'final' || cfg.start === 'route' || any || cfg.start === 'air'; W.dct = null;
-  setTimeOfDay(cfg.tod ?? 1080);
+  W.realTime = cfg.tod == null && RealTime.isOn(); W._rtT = 0; // [Real Time] no authored hour + preference on = the player's clock
+  setTimeOfDay(cfg.tod ?? (W.realTime ? RealTime.nowMinutes() : 1080));
   W.lastTD = null; W.scored = false; W.callLog = []; W.timeAccel = 1; W.offersQuiet = false; W.descending = false; W.push = null; W.autoTaxi = null; W.parkedAt = null; W.tripDone = false; W._tripArm = true; W.divertApt = null; nav.setDivert(null); W.amend = null; nav.setGhost(null); W.unplanned = null; W.arrivalApt = null; W._synthStand = null; W.damage = null; // [Era Four 1e] radio-quiet is a per-flight setting: every flight starts with offers allowed · [Era Four 1c] no unplanned-arrival record, arrival field or synthesized stand carries into a new flight · [Hard landings] and no damage state either
   showTaxi(null); foot.dispose(); disposeFlightCabin(); W.onFoot = false; $('#foot').hidden = true; W.signs = { belt: true, smoke: true }; W.cabPhase = 'boarding'; W.boarding = null; W.brief = null; W._svcSeen = null; W._beltAutoOff = false; W._cruiseLvlT = 0; W._doorsArmed = false; W._foCalls = null; W._deplTold = false; // [Real turnaround + Crew voices] per-flight latches: the doors ritual fires once, the FO's takeoff callouts re-arm per departure, the deplaning report is said once
   Object.assign(CC, { v: 78, cd: {}, warnT: 0, hints: {} }); paLog.length = 0; if (paOpen) togglePA(false); W.signedIn = cfg.start !== 'terminal'; // [Nothing starts until sign-in] only a terminal (on-foot) departure waits for its captain — every other start is live from the first frame, as before
@@ -1795,11 +1812,15 @@ function simulate(dtReal) {
   else for (let i = 0; i < steps; i++) { fdm.step(h, env); autoConfig(h); }
   if (crew.state !== 'off') { aircraft.position.copy(fdm.pos); aircraft.quaternion.copy(fdm.q); aircraft.updateMatrixWorld(true); crew.update(simDt, aircraft, fdm, ground); }
   stand7.update(simDt); sig.update(simDt); // [Home Field 1a + 1b] the conducted sequence and the load sheet tick with the sim (no-ops unless armed)
+  Neighbours.frame(simDt, { scene, ground, standB: W.standB, apt: W.menuMode ? null : (W.standB?.apt?.icao || null), camPos: camera.position, q: settings.quality }); // [RAMP LIFE Phase 5] neighbour turns either side of Stand 7 tick with sim time (inert away from KTPA)
   atc.update(simDt); fails.update(simDt); emergencyStep(simDt); damageStep(simDt); updateComfort(simDt); sys.update(simDt, fdm, { gpu: gpuConnected(), oat: 24 }); autoStartStep(simDt);
   if (fingers) { if (atc.tuned && atc.tuned.kind !== 'AIR' && fingers.state !== 'idle') fingers.endThread(); // [FINGERS S1] tuning away closes the thread without ceremony
     W.fingT = (W.fingT || 0) + simDt; if (W.fingT >= 0.5) { const d = W.fingT; W.fingT = 0; fingers.tick(d); if (radioOpen) renderRadio(); } } // the engine ticks at ~2 Hz beside ATC — event-driven, zero per-frame cost
   W.simTime += simDt;
-  if (W.timeAccel > 1) { W.tod = (W.tod + simDt / 60) % 1440; if ((W.todT = (W.todT || 0) + simDt) > 30) { W.todT = 0; setTimeOfDay(W.tod); } }
+  if (W.realTime) { // [Real Time] 1:1 with the wall clock (time acceleration does not bend it); sun re-placed every few seconds
+    W.tod = RealTime.nowMinutes();
+    if ((W._rtT = (W._rtT || 0) + dtReal) > 5) { W._rtT = 0; setTimeOfDay(W.tod); }
+  } else if (W.timeAccel > 1) { W.tod = (W.tod + simDt / 60) % 1440; if ((W.todT = (W.todT || 0) + simDt) > 30) { W.todT = 0; setTimeOfDay(W.tod); } }
   handleEvents();
   // scenic routes and direct-to: once the destination is built, the last leg ends on a 10 nm final; top of descent from the remaining distance
   if (W.route && (W.cfg?.route || W.dct)) {
@@ -2062,7 +2083,7 @@ function renderRest(dt, night) {
   Walkaround.frame(dt * (W.timeAccel || 1), { foot, onFoot: W.onFoot, signedIn: W.signedIn, toast }); // [Walk-around preflight] checkpoint prompts + markers on the apron (inert unless a terminal departure armed it)
   StairsBus.frame(W.paused ? 0 : dt * (W.timeAccel || 1), { camera, exposure: sky.exposure, simTime: W.simTime, admitNext: () => { const c = cabinObj(); return c ? c.admitNext() : false; }, entered: () => { const c = cabinObj(); return c ? c.boardingInfo().entered : 0; }, outCount: () => { const c = cabinObj(); return c ? c.boarders.reduce((n, p) => n + (p.state === 'gone' ? 1 : 0), 0) : 0; }, loungeDown: () => { const f = foot.parts && foot.parts.term && foot.parts.term.flightPax; return f ? f.reduce((n, p) => n + (p.bp && p.bp.state === 'gone' ? 1 : 0), 0) : 0; } }); // [Stairs + bus] bus routes, stair climbs, deplane mirror (inert unless a charter flight set it up)
   CityWalk.frame(dt * (W.timeAccel || 1), { foot, onFoot: W.onFoot, toast }); // [Walkable cities] shuttle prompts + ride fade + street life (inert unless a district armed)
-  CrewTalk.frame(dt * (W.timeAccel || 1), { crew, foot, onFoot: W.onFoot, hold: !W.signedIn, home: !!(W.stand && W.stand.gateName === '7' && W.standB && W.standB.apt && W.standB.apt.icao === 'KTPA'), tod: W.tod, wx: W.wx, beacon: !!sys.sw.beacon, eng: fdm.engRun, n1: Math.max(fdm.n1[0], fdm.n1[1]), temp: rampTempC(), apt: W.standB?.apt?.icao || null, ac: aircraft, fdm, onGround: fdm.onGround, altFt: fdm.pos.y / FT, toast }); // [RAMP LIFE Phase 4] beacon/engine/temp feed bad-day ops // [Crew conversations] talk prompt on the apron + the pushback interphone beats; [Nothing starts until sign-in] hold: the interphone beats wait for the captain (on-foot crew talk is not held); [RAMP LIFE Phase 2] home/tod/wx feed the Stand 7 crew memory
+  CrewTalk.frame(dt * (W.timeAccel || 1), { crew, foot, onFoot: W.onFoot, hold: !W.signedIn, home: !!(W.stand && W.stand.gateName === '7' && W.standB && W.standB.apt && W.standB.apt.icao === 'KTPA'), tod: W.tod, wx: W.wx, realTime: !!W.realTime, weekday: new Date().getDay(), beacon: !!sys.sw.beacon, eng: fdm.engRun, n1: Math.max(fdm.n1[0], fdm.n1[1]), temp: rampTempC(), apt: W.standB?.apt?.icao || null, ac: aircraft, fdm, onGround: fdm.onGround, altFt: fdm.pos.y / FT, toast }); // [RAMP LIFE Phase 4] beacon/engine/temp feed bad-day ops // [Crew conversations] talk prompt on the apron + the pushback interphone beats; [Nothing starts until sign-in] hold: the interphone beats wait for the captain (on-foot crew talk is not held); [RAMP LIFE Phase 2] home/tod/wx feed the Stand 7 crew memory
   if (!W.menuMode && (rescue.g.visible || fdm.scrape > 0 || rescue.evac || sys.fire[0].on || sys.fire[1].on || rescue.sparks.live || rescue.smoke.live || rescue.flames.live || (W.damage && W.damage.smoke))) rescue.update(dt, aircraft, { scrape: fdm.scrape, fire: [sys.fire[0].on, sys.fire[1].on], ground, foamOn: W.foam, smoulder: (!!fdm.belly && W.simTime - W.bellyT < 120) || !!W.damage }); // [Hard landings] damage smoke rides the rescue emitters
   if (!W.menuMode && !W.onFoot) { updateUI(); updateParkPrompt(); }
 }
@@ -2439,7 +2460,7 @@ function buildMenu() {
       for (const D of r) { const b = document.createElement('button'), t = document.createElement('b'), m = document.createElement('small'); t.textContent = D.icao; m.textContent = [D.iata, D.city || D.name].filter(Boolean).join(' · '); b.append(t, m); b.onclick = () => { sel.dest = D; dq.value = D.icao + ' · ' + D.name; dr.hidden = true; destInfo(); }; dr.appendChild(b); } }; }
   const tod = $('#tod'), wd = $('#wdir'), ws = $('#wspd'); const upd = () => { $('#todv').textContent = fmtTime(+tod.value); $('#wdirv').textContent = String(wd.value).padStart(3, '0') + '°'; $('#wspdv').textContent = ws.value + ' kt'; };
   tod.oninput = upd; wd.oninput = upd; ws.oninput = upd; upd();
-  $('#fly').onclick = () => { audio.start(); const g = airportGeometry(sel.apt); go({ apt: sel.apt, end: sel.end, start: sel.start, dest: sel.dest && sel.dest !== sel.apt ? sel.dest.icao : undefined, tod: +tod.value, wx: sel.wx || 'clear', windFrom: +wd.value, windKt: +ws.value, gusts: $('#gusts').checked, mode: 'free', cold: $('#coldDark').checked }); };
+  $('#fly').onclick = () => { audio.start(); const g = airportGeometry(sel.apt); go({ apt: sel.apt, end: sel.end, start: sel.start, dest: sel.dest && sel.dest !== sel.apt ? sel.dest.icao : undefined, tod: RealTime.isOn() ? undefined : +tod.value, wx: sel.wx || 'clear', windFrom: +wd.value, windKt: +ws.value, gusts: $('#gusts').checked, mode: 'free', cold: $('#coldDark').checked }); };
   // start anywhere: world map (procedural land, airport dots), position, altitude, heading, speed; starts airborne on autopilot
   // [Era Four 1b] gated on START_ANYWHERE (permanently false), NOT on the streaming switch: the menu spawn stays dark even though the stream is on
   $('#nav button[data-sec=anywhere]').hidden = !START_ANYWHERE;
@@ -2453,7 +2474,7 @@ function buildMenu() {
     for (const id of ['anyAlt', 'anyHdg', 'anySpd', 'anyTod']) num(id).oninput = () => { upd(); if (id === 'anyHdg') redraw(); };
     seg('anyWx', v => wx = v);
     $$('#anyPicks button').forEach(b => b.onclick = () => { const [la, lo, alt, h] = b.dataset.p.split(',').map(Number); num('anyAlt').value = alt; num('anyHdg').value = h; upd(); setLL(la, lo); });
-    $('#anyFly').onclick = () => { audio.start(); go({ apt: nearestAnywhere(any.lat, any.lon), start: 'anywhere', lat: any.lat, lon: any.lon, altFt: +num('anyAlt').value, hdg: +num('anyHdg').value, kt: +num('anySpd').value, tod: +num('anyTod').value, wx, windFrom: 270, windKt: 12, mode: 'free' }); };
+    $('#anyFly').onclick = () => { audio.start(); go({ apt: nearestAnywhere(any.lat, any.lon), start: 'anywhere', lat: any.lat, lon: any.lon, altFt: +num('anyAlt').value, hdg: +num('anyHdg').value, kt: +num('anySpd').value, tod: RealTime.isOn() ? undefined : +num('anyTod').value, wx, windFrom: 270, windKt: 12, mode: 'free' }); };
     upd(); redraw(); }
   // [Private charter] the contract board: named clients who booked the captain and the
   // PJ-1. Picking a contract flies it — if another type is installed, the jet is applied
@@ -2514,14 +2535,17 @@ function buildMenu() {
   { const cv = $('#crewVoice'), cvv = $('#crewVoiceVol'); // [RAMP LIFE Phase 3] spoken-ramp toggle + volume (persisted by crewvoice.js)
     if (cv) { cv.checked = CrewVoice.config().on; cv.onchange = () => CrewVoice.setOn(cv.checked); }
     if (cvv) { cvv.value = CrewVoice.config().vol; cvv.oninput = () => CrewVoice.setVol(+cvv.value); } }
+  { const rt = $('#realTime'); // [Real Time] toggle: on = player's clock, off = pick your hour
+    if (rt) { rt.checked = RealTime.isOn(); rt.onchange = () => applyRealTime(rt.checked); }
+    syncRealTimeUI(); }
   $('#clearLog').onclick = () => { if ($('#clearLog').dataset.armed) { store.set('log', []); store.set('best', {}); renderLog(); $('#clearLog').textContent = 'Clear logbook'; delete $('#clearLog').dataset.armed; } else { $('#clearLog').dataset.armed = 1; $('#clearLog').textContent = 'Click again to clear'; } };
   const keysHtml = KEYS.map(([k, d]) => `<div><span>${d}</span><span>${k.split(' ').map(x => `<kbd>${x}</kbd>`).join(' ')}</span></div>`).join('');
   $('#keysA').innerHTML = keysHtml; $('#keysB').innerHTML = keysHtml;
   $('#resume').onclick = togglePause; $('#restart').onclick = () => { $('#pause').hidden = true; W.paused = false; startFlight(W.cfg); }; $('#toMenu').onclick = toMenu;
   // [Free Flight upgrade] sandbox controls in the pause menu (panel itself is Free-Flight-only, see ffSync)
-  { const t = $('#ffTod'); if (t) t.oninput = () => { setTimeOfDay(+t.value); $('#ffTodv').textContent = fmtTime(+t.value); }; }
+  { const t = $('#ffTod'); if (t) t.oninput = () => { if (W.realTime || RealTime.isOn()) applyRealTime(false); setTimeOfDay(+t.value); $('#ffTodv').textContent = fmtTime(+t.value); }; } // [Real Time] picking an hour in the sandbox is the player choosing manual time
   $$('#ffWx button').forEach(b => b.onclick = () => { setWeather(b.dataset.v, W.windFrom, W.windKt, W.gust > 0); $$('#ffWx button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); canvas.focus(); });
-  $$('#ffJump button').forEach(b => b.onclick = () => { $('#pause').hidden = true; W.paused = false; startFlight({ ...W.cfg, start: b.dataset.v, tod: W.tod, wx: W.wx, windFrom: W.windFrom, windKt: W.windKt }); });
+  $$('#ffJump button').forEach(b => b.onclick = () => { $('#pause').hidden = true; W.paused = false; startFlight({ ...W.cfg, start: b.dataset.v, tod: W.realTime ? undefined : W.tod, wx: W.wx, windFrom: W.windFrom, windKt: W.windKt }); });
   // [Era Four 1e · the Quiet Rule] the per-flight radio-quiet toggle, created from
   // JS like 1d's fly-bar button so index.html stays untouched. When set, NO offer
   // fires this flight and nothing is recorded anywhere — peace is a setting the
@@ -2587,9 +2611,9 @@ function selectAirport(A, quiet) {
     <dt>Frequencies</dt><dd>${['T', 'G', 'A', 'P'].filter(k => A.freq[k]).map(k => ({ T: 'TWR', G: 'GND', A: 'ATIS', P: 'APP' })[k] + ' ' + A.freq[k].toFixed(2)).join(' · ') || '—'}</dd><dt>Sun (27 Oct)</dt><dd>rise ${st.rise != null ? fmtTime(st.rise) : '—'} · set ${st.set != null ? fmtTime(st.set) : '—'} (UTC${st.tz >= 0 ? '+' : ''}${st.tz})</dd>`;
   $('#aptnote').innerHTML = (A.featured ? FEATURED_INFO[A.icao] + ' ' : '') + `Runway thresholds, headings, widths and displaced thresholds come from OurAirports. ${A.featured ? 'Coastline, hills, city and terminal positions are hand-made approximations.' : 'Terrain, town and terminal are generic approximations.'} ILS frequencies marked * are simulated.`;
   const chips = $('#sunchips'); chips.innerHTML = '';
-  const add = (label, m) => { if (m == null) return; const c = document.createElement('button'); c.className = 'chip'; c.textContent = label + ' ' + fmtTime(m); c.onclick = () => { $('#tod').value = Math.round(m / 5) * 5; $('#tod').oninput(); }; chips.appendChild(c); };
+  const add = (label, m) => { if (m == null) return; const c = document.createElement('button'); c.className = 'chip'; c.textContent = label + ' ' + fmtTime(m); c.onclick = () => { if (RealTime.isOn()) return; $('#tod').value = Math.round(m / 5) * 5; $('#tod').oninput(); }; chips.appendChild(c); };
   add('Sunrise', st.rise); add('Morning', st.rise != null ? st.rise + 150 : 540); add('Noon', 750); add('Golden hour', st.set != null ? st.set - 40 : 1080); add('Dusk', st.set != null ? st.set + 18 : 1150); add('Night', 1290);
-  $('#tod').value = Math.round(((st.set ?? 1120) - 40) / 5) * 5; $('#tod').oninput();
+  if (RealTime.isOn()) syncRealTimeUI(); else { $('#tod').value = Math.round(((st.set ?? 1120) - 40) / 5) * 5; $('#tod').oninput(); } // [Real Time] real clock wins over the golden-hour default
   const idnH = identityFor(A); $('#menu').style.setProperty('--acc', idnH.stripe2 || (idnH.hall && idnH.hall.signFg) || '#f29a4c');
   const hI = $('#heroIata'); if (hI) { hI.textContent = A.iata || A.icao; $('#heroName').textContent = A.name; $('#heroSub').textContent = (A.city ? A.city + ' · ' : '') + A.country + ' · ' + A.icao; $('#heroChips').innerHTML = '<span>' + g.runways.length + ' runways</span><span>' + Math.round(g.elevFt).toLocaleString() + ' ft elevation</span><span>sunset ' + (st.set != null ? fmtTime(st.set) : '—') + '</span><span>' + (FEATURED_INFO[A.icao] ? 'hand-made surroundings' : 'world-data surroundings') + '</span>'; }
   if (!quiet) { $('#results').hidden = true; $('#q').value = ''; $('#setupWrap').scrollIntoView({ block: 'start', behavior: 'smooth' }); }
@@ -2623,7 +2647,7 @@ async function startMenuScene() {
   const P = getPos(); const A = (P && P.apt) || World.byIcao.get('KTPA'); W.menuMode = true;
   let end = '19L';
   if (A.icao !== 'KTPA') { try { const E0 = airportGeometry(A).ends.filter(e => e.ident).sort((a, b) => b.length - a.length)[0]; if (E0) end = E0.ident; } catch (e) { } }
-  await startFlight({ apt: A, end, start: 'runway', tod: 1075, wx: 'scattered', windFrom: 200, windKt: 6, menu: true });
+  await startFlight({ apt: A, end, start: 'runway', tod: RealTime.isOn() ? undefined : 1075, wx: 'scattered', windFrom: 200, windKt: 6, menu: true }); // [Real Time] the menu backdrop keeps the player's hour too
   W.menuMode = true; setView('orbit'); orbit.yaw = 205; orbit.pitch = 9; orbit.dist = 58;
   $('#menu').hidden = false; $('#flight').hidden = true;
 }
